@@ -378,3 +378,138 @@ describe('AcpSessionManager 模型传递（v2.6.0）', () => {
         }
     });
 });
+
+// 实测抓包（2026-11-26，登录过期）：session/prompt 正常 resolve 但 stopReason='refusal'，
+// 详细错误在 _meta['codebuddy.ai/errorMessage']。以前被当成 done → 聊天只能显示「无响应」。
+describe('AcpSessionManager 失败结果（登录过期）', () => {
+    it('stopReason=refusal + errorMessage → 产出 error chunk，而不是静默 done', async () => {
+        const errorMessage = JSON.stringify({
+            code: -32000,
+            message: 'Authentication required',
+            data: {
+                statusCode: 401,
+                details: '401 Authentication required. Please use /login command to sign in to your account',
+                code: 401,
+                category: 'auth',
+            },
+        });
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: 'acp-auth-1' });
+                        return;
+                    case 'session/prompt':
+                        respond({
+                            stopReason: 'refusal',
+                            userMessageId: 'u1',
+                            _meta: {
+                                'codebuddy.ai/errorMessage': errorMessage,
+                                'codebuddy.ai/outcome': 'FAILED_MODEL_REQUEST',
+                            },
+                        });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+        });
+        try {
+            const chunks = await drain(manager.sendMessage('sess-auth', 'hi'));
+            expect(chunks).toHaveLength(1);
+            expect(chunks[0].type).toBe('error');
+            expect(chunks[0].content).toContain('Authentication required');
+            expect(chunks[0].content).toContain('/login');
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});
+
+// 真实 CLI 2.172 实测：正常一轮可能**不发送 session_end**，done 只能来自 session/prompt 的 result。
+// 以前的实现把终态当生成器返回值吞掉 → 消费者收不到 done → acpSessionId 无法写回（重启后续接丢失）。
+describe('AcpSessionManager 终态交付（无 session_end）', () => {
+    it('prompt 正常返回但无 session_end → 仍交付 done（带 acpSessionId）', async () => {
+        const { server } = createFakeAcp({
+            onRequest: (req, respond, emit) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: 'acp-noend-1' });
+                        return;
+                    case 'session/prompt':
+                        emit(sessionUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '正常' } }));
+                        respond({ stopReason: 'end_turn', _meta: { 'codebuddy.ai/outcome': 'SUCCESS' } });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+        });
+        try {
+            const chunks = await drain(manager.sendMessage('sess-noend', 'hi'));
+            expect(chunks.map((c) => c.type)).toEqual(['text', 'done']);
+            expect(chunks[1]).toMatchObject({ type: 'done', acpSessionId: 'acp-noend-1' });
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});
+
+// P1.4：服务端权限请求在 manager 层把工具名抛给 UI（transport 已自动回 cancelled）。
+describe('AcpSessionManager 权限请求兜底', () => {
+    it('prompt 期间收到 session/request_permission → 回调 onPermissionCancelled', async () => {
+        const toolNames: string[] = [];
+        const { server } = createFakeAcp({
+            onRequest: (req, respond, emit) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: 'acp-perm-1' });
+                        return;
+                    case 'session/prompt':
+                        emit({
+                            jsonrpc: '2.0',
+                            id: 0,
+                            method: 'session/request_permission',
+                            params: {
+                                sessionId: 'acp-perm-1',
+                                options: [{ kind: 'allow_once', name: 'Allow', optionId: 'allow' }],
+                                toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                            },
+                        });
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'default',
+            timeoutMs: 500,
+            onPermissionCancelled: (n) => toolNames.push(n),
+        });
+        try {
+            await drain(manager.sendMessage('sess-perm', 'hi'));
+            expect(toolNames).toEqual(['Bash']);
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});

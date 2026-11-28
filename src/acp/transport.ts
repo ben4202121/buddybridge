@@ -10,7 +10,7 @@
 //   避免 cmd shim 的 node 子进程残留占用 stdout（孤儿自愈：stdin 关闭 + 树杀）。
 
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
-import { getErrorMessage, isObject } from '../types';
+import { getErrorMessage, getString, isObject } from '../types';
 import { isBareFallback, isWindowsWrapper, needsWindowsShell, escapeCmdArg } from '../api';
 
 export const INIT_TIMEOUT_MS = 10_000;
@@ -42,6 +42,11 @@ export interface AcpConnectionOptions {
     onSessionUpdate: (update: unknown) => void;
     /** 进程退出回调（用于 manager 标记 stale 与自愈） */
     onExit?: (code: number | null, errOut: string) => void;
+    /**
+     * 服务端 → 客户端权限请求回调（P1.4）。当前一律自动回 cancelled（防卡死），
+     * 回调只用于向用户提示；P3 再升级为交互审批卡。
+     */
+    onPermissionRequest?: (toolName: string) => void;
 }
 
 export class AcpConnection {
@@ -144,6 +149,14 @@ export class AcpConnection {
         if (!isObject(msg)) return;
 
         const hasId = typeof msg.id === 'number' || typeof msg.id === 'string';
+        const method = getString(msg, 'method');
+
+        // 服务端 → 客户端请求（同时有 id 与 method）：必须应答，否则 CLI 会一直等（P1.4）。
+        // 以前这里被当成「响应」但 pending 表里没有该 id → 直接 return，权限请求被静默丢弃。
+        if (hasId && method) {
+            this.handleServerRequest(msg.id as number | string, method, msg.params);
+            return;
+        }
 
         // 响应：有 id 且无 method
         if (hasId) {
@@ -162,12 +175,34 @@ export class AcpConnection {
         }
 
         // 通知
-        const method = msg.method;
         if (method === 'session/update') {
             const params = isObject(msg.params) ? msg.params : null;
             this.options.onSessionUpdate(params ? params.update : undefined);
         }
         // 其余（_codebuddy.ai/command 等）静默
+    }
+
+    /**
+     * 应答服务端发起的请求（P1 最小闭环）：
+     * - session/request_permission → 立即 cancelled（不阻塞 CLI，P3 换成真实审批）；
+     * - 其他未知方法 → JSON-RPC -32601，避免对端悬挂等待。
+     */
+    private handleServerRequest(id: number | string, method: string, params: unknown): void {
+        if (method === 'session/request_permission') {
+            const toolName = extractPermissionToolName(params);
+            this.writeMessage({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } });
+            this.options.onPermissionRequest?.(toolName);
+            return;
+        }
+        this.writeMessage({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32601, message: `Method not found: ${method}` },
+        });
+    }
+
+    private writeMessage(message: unknown): void {
+        this.proc?.stdin?.write(JSON.stringify(message) + '\n');
     }
 
     /** 发请求并等待结果。返回 result；超时/出错 reject。 */
@@ -289,6 +324,16 @@ function extractErrorDetail(error: unknown): string {
         if (typeof msg === 'string') return msg;
     }
     return typeof error === 'string' ? error : 'ACP 请求失败';
+}
+
+/** 从 session/request_permission 的 params 里取工具名（供 UI 提示）。 */
+function extractPermissionToolName(params: unknown): string {
+    if (!isObject(params)) return 'tool';
+    const toolCall = isObject(params.toolCall) ? params.toolCall : null;
+    if (!toolCall) return 'tool';
+    const meta = isObject(toolCall._meta) ? toolCall._meta : null;
+    const toolName = meta ? getString(meta, 'codebuddy.ai/toolName') : undefined;
+    return toolName || getString(toolCall, 'title') || 'tool';
 }
 
 function sleep(ms: number): Promise<void> {

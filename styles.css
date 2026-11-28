@@ -171,6 +171,21 @@
     line-height: 1.4;
 }
 
+/* relogin 模式内联展示的启动命令（可选中复制；长路径自动换行） */
+.buddybridge-init-banner-command {
+    display: block;
+    padding: 6px 8px;
+    border-radius: var(--buddybridge-radius-sm, 6px);
+    border: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+    font-family: var(--font-monospace);
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+
 .buddybridge-init-banner-actions {
     display: flex;
     flex-wrap: wrap;

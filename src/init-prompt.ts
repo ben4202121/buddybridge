@@ -80,11 +80,13 @@ export const BUILTIN_INIT_PROMPT = `请为这台电脑的 Obsidian BuddyBridge �
 > ➡️ **立刻把 <CLI_JS> 完整路径贴给用户。到这一刻，最终要填的两个地址都已齐备，请明确告诉用户现在就可以去 Obsidian 填了。**
 
 第 4 步：完成 CLI 登录（必须用户本人）
-运行 "<NODE>" "<CLI_JS>" /login，引导用户用腾讯云账号完成登录（会弹浏览器或给设备码）。**必须在独立终端里跑**（PowerShell / Windows Terminal），不要用 WorkBuddy 内置终端（那里面注入了沙箱代理和 CODEBUDDY_CONFIG_DIR，会干扰认证）。
+先启动交互式 CLI："<NODE>" "<CLI_JS>"，进入界面后**手动输入 \`/login\` 并回车**。
+⚠️ CLI 2.187 实测：把 \`/login\` 直接当命令行参数（\`codebuddy /login\`）会被当作普通提问发给模型，**不会**触发登录；必须在 CLI 界面内输入斜杠命令。
+随后引导用户用腾讯云账号完成登录（会弹浏览器或给设备码）。**必须在独立终端里跑**（PowerShell / Windows Terminal），不要用 WorkBuddy 内置终端（那里面注入了沙箱代理和 CODEBUDDY_CONFIG_DIR，会干扰认证）。
 ⚠️ 关键约束，原样告知用户：
 1. 浏览器授权必须在 **5 分钟**内完成，否则 CLI 报 TimeoutError 并作废本次登录；
 2. 授权后**不要关终端**，等它自己打印成功；
-3. 若报 EADDRINUSE ... 51773，改用 /login --port <空闲端口>。
+3. 若报 EADDRINUSE ... 51773，在 CLI 界面里改用 \`/login --port <空闲端口>\` 重试。
 （若用户已有 API Key，可改用 setx CODEBUDDY_API_KEY "<key>"，此方式你能代劳。）
 **验证登录（重要）：优先用日志，比跑 CLI 可靠。** 查看 %USERPROFILE%\\.codebuddy\\logs\\<日期>\\<用户>__*.log，搜 \`userId changed:  -> <uuid>\`。出现有效 uuid = 登录成功。**不要跑 CLI 实测去验证登录（会被环境污染骗成假阴性）。**
 
@@ -157,11 +159,13 @@ export const BUILTIN_INIT_PROMPT_MAC = `请为这台电脑的 Obsidian BuddyBrid
 > ➡️ **立刻把 <CLI_JS> 完整路径贴给用户。到这一刻，最终要填的两个地址都已齐备，请明确告诉用户现在就可以去 Obsidian 填了。**
 
 第 4 步：完成 CLI 登录（必须用户本人）
-运行 "<NODE>" "<CLI_JS>" /login，引导用户用腾讯云账号完成登录（会弹浏览器或给设备码）。**必须在独立终端里跑**（Terminal.app / iTerm），不要用注入环境变量的内置终端。
+先启动交互式 CLI："<NODE>" "<CLI_JS>"，进入界面后**手动输入 \`/login\` 并回车**。
+⚠️ CLI 2.187 实测：把 \`/login\` 直接当命令行参数（\`codebuddy /login\`）会被当作普通提问发给模型，**不会**触发登录；必须在 CLI 界面内输入斜杠命令。
+随后引导用户用腾讯云账号完成登录（会弹浏览器或给设备码）。**必须在独立终端里跑**（Terminal.app / iTerm），不要用注入环境变量的内置终端。
 ⚠️ 关键约束，原样告知用户：
 1. 浏览器授权必须在 **5 分钟**内完成，否则 CLI 报 TimeoutError 并作废本次登录；
 2. 授权后**不要关终端**，等它自己打印成功；
-3. 若报 EADDRINUSE ... 51773，改用 /login --port <空闲端口>。
+3. 若报 EADDRINUSE ... 51773，在 CLI 界面里改用 \`/login --port <空闲端口>\` 重试。
 （若用户已有 API Key，可改用 \`export CODEBUDDY_API_KEY="<key>"\`，此方式你能代劳；注意它是会话级环境变量，用户重启 shell 后需重新 export。）
 **验证登录（重要）：优先用日志，比跑 CLI 可靠。** 查看 ~/.codebuddy/logs/<日期>/<用户>__*.log，搜 \`userId changed:  -> <uuid>\`。出现有效 uuid = 登录成功。**不要跑 CLI 实测去验证登录（可能被环境骗成假阴性）。**
 

@@ -54,7 +54,7 @@ export interface BuddyBridgeSettings {
     transportMode: 'print' | 'acp';
     /** P1 ACP 权限模式：--permission-mode 取值（default | acceptEdits | dontAsk | bypassPermissions，默认 acceptEdits） */
     acpPermissionMode: string;
-    /** P1 默认模型：'auto' 跟随 CLI 默认（不传 --model）| 具体模型 id（仅 ACP 传输生效，新连接应用） */
+    /** 默认模型：'auto' 跟随 CLI 默认（不传 --model）| 具体模型 id（print 与 ACP 传输均生效） */
     defaultModel: string;
     /** P3 LLM Wiki：开启后把 LLM Wiki 规则注入每条消息（在 Vault 上用 /wiki-init /wiki-ingest /wiki-query /wiki-lint 管理知识库） */
     llmWikiEnabled: boolean;

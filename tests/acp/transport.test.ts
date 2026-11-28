@@ -5,7 +5,7 @@ import { createFakeAcp, sessionUpdate } from './fake-server';
 // 让 killProc 走 proc.kill()（避免 Windows 分支 spawn taskkill 污染假服务端）。
 const ORIG_PLATFORM = process.platform;
 
-function makeConn(handlers: { onUpdate?: (u: unknown) => void; onExit?: (c: number | null, e: string) => void; model?: string } = {}) {
+function makeConn(handlers: { onUpdate?: (u: unknown) => void; onExit?: (c: number | null, e: string) => void; model?: string; onPermissionRequest?: (n: string) => void } = {}) {
     return new AcpConnection({
         scriptPath: 'codebuddy',
         permissionMode: 'acceptEdits',
@@ -14,6 +14,7 @@ function makeConn(handlers: { onUpdate?: (u: unknown) => void; onExit?: (c: numb
         timeoutMs: 100,
         onSessionUpdate: handlers.onUpdate ?? (() => {}),
         onExit: handlers.onExit ?? (() => {}),
+        onPermissionRequest: handlers.onPermissionRequest,
     });
 }
 
@@ -311,6 +312,65 @@ describe('AcpConnection 请求 / 通知', () => {
             expect(notif).toBeTruthy();
             expect(notif.id).toBeUndefined();
             expect(notif.params.sessionId).toBe('s');
+        } finally {
+            server.restore();
+        }
+    });
+});
+
+// P1.4：服务端 → 客户端请求必须应答，否则 CLI 会一直等待（旧实现直接丢弃）。
+describe('AcpConnection 服务端请求应答（P1.4）', () => {
+    it('session/request_permission → 立即回 cancelled（JSON-RPC result，不是 error），并回调工具名', async () => {
+        let calledWith: string | null = null;
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+            },
+        });
+        try {
+            const conn = makeConn({ onPermissionRequest: (n) => { calledWith = n; } });
+            await conn.start();
+            server.emit({
+                jsonrpc: '2.0',
+                id: 0,
+                method: 'session/request_permission',
+                params: {
+                    sessionId: 's',
+                    options: [
+                        { kind: 'allow_always', name: 'Always Allow', optionId: 'allow_always' },
+                        { kind: 'allow_once', name: 'Allow', optionId: 'allow' },
+                        { kind: 'reject_once', name: 'Reject', optionId: 'reject' },
+                    ],
+                    toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                },
+            });
+            await sleep(20);
+            const resp = server.requests.find((r) => r.id === 0);
+            expect(resp).toMatchObject({
+                jsonrpc: '2.0',
+                id: 0,
+                result: { outcome: { outcome: 'cancelled' } },
+            });
+            expect(calledWith).toBe('Bash');
+        } finally {
+            server.restore();
+        }
+    });
+
+    it('未知服务端请求 → 回 -32601（避免对端悬挂）', async () => {
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+            },
+        });
+        try {
+            const conn = makeConn();
+            await conn.start();
+            server.emit({ jsonrpc: '2.0', id: 42, method: 'session/unknown_request', params: {} });
+            await sleep(20);
+            const resp = server.requests.find((r) => r.id === 42);
+            expect(resp).toMatchObject({ jsonrpc: '2.0', id: 42 });
+            expect((resp as any).error?.code).toBe(-32601);
         } finally {
             server.restore();
         }

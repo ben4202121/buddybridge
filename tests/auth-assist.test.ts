@@ -9,6 +9,7 @@ import {
     buildAuthorizedSettings,
     applyVaultAuth,
     readCliSettings,
+    hasLoginEventSince,
 } from '../src/auth-assist';
 import { LLM_WIKI_PERMISSIONS } from '../src/llm-wiki';
 
@@ -126,5 +127,47 @@ describe('readCliSettings', () => {
         } finally {
             rmSync(d, { recursive: true, force: true });
         }
+    });
+});
+// P2 引导式登录：只读 CLI 日志里的 `userId changed: -> <uuid>`，判断登录是否真的恢复。
+describe('hasLoginEventSince（登录成功日志检测）', () => {
+    const uuid = '11111111-1111-4111-8111-111111111111';
+    let dir: string;
+
+    function dayName(d: Date): string {
+        const p = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+    function stamp(d: Date): string {
+        const p = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} `
+            + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+    }
+    function writeLog(ts: Date, line: string): void {
+        const dayDir = join(dir, '.codebuddy', 'logs', dayName(ts));
+        mkdirSync(dayDir, { recursive: true });
+        writeFileSync(join(dayDir, 'proj__test.log'), `[${stamp(ts)}] [Info] [pid=1] ${line}\n`, 'utf-8');
+    }
+
+    beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bb-login-log-')); });
+    afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+    it('since 之后出现 userId changed -> uuid → true', async () => {
+        writeLog(new Date(Date.now() - 60_000), `userId changed:  -> ${uuid}`);
+        await expect(hasLoginEventSince(Date.now() - 120_000, dir)).resolves.toBe(true);
+    });
+
+    it('事件早于 since → false', async () => {
+        writeLog(new Date(Date.now() - 600_000), `userId changed:  -> ${uuid}`);
+        await expect(hasLoginEventSince(Date.now() - 60_000, dir)).resolves.toBe(false);
+    });
+
+    it('忽略 `<init> -> <empty>` 这类非登录行', async () => {
+        writeLog(new Date(), 'userId changed: <init> -> <empty>');
+        await expect(hasLoginEventSince(Date.now() - 60_000, dir)).resolves.toBe(false);
+    });
+
+    it('日志目录不存在 → false（不抛错）', async () => {
+        await expect(hasLoginEventSince(Date.now() - 60_000, join(dir, 'missing'))).resolves.toBe(false);
     });
 });

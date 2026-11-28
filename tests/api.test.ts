@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { BuddyBridgeAPI, parseStreamLine, parseMessageBlock, blockToChunk, parseStreamEvent, isWindowsWrapper, isBareFallback, needsWindowsShell, escapeCmdArg, isStartupBanner, resolveCodebuddyPath, killProcTree, extractUsage, usagePercent, usageLevel, type StreamChunk } from '../src/api';
+import { BuddyBridgeAPI, parseStreamLine, parseMessageBlock, blockToChunk, parseStreamEvent, isWindowsWrapper, isBareFallback, needsWindowsShell, escapeCmdArg, isStartupBanner, resolveCodebuddyPath, findNodeExecutable, classifyCliPath, getConfigDirEnvWarning, killProcTree, extractUsage, usagePercent, usageLevel, type StreamChunk } from '../src/api';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -83,6 +83,69 @@ describe('BuddyBridgeAPI', () => {
             emit('stderr', 'data', Buffer.from('command not found'));
             emit('', 'close', 1, null);
             await expect(firstPromise).rejects.toThrow('command not found');
+        });
+
+        it('reports an expired login written to stderr even when the CLI exits with code 0', async () => {
+            const { proc, emit } = createFakeProc();
+            mockedSpawn.mockReturnValue(proc as any);
+
+            const api = new BuddyBridgeAPI();
+            api.setCodebuddyPath('C:\\fake\\codebuddy.exe');
+            const gen = api.sendMessage('session-auth', 'hello');
+
+            const firstPromise = gen.next();
+            // 登录失效实测：CLI 不产出 stdout，只往 stderr 写一行登录报错后以 0 退出。
+            // 以前按「正常结束」处理 → 聊天只显示「无响应」；现在必须变成错误卡。
+            emit('stderr', 'data', Buffer.from('Authentication required. Please use /login.'));
+            emit('', 'close', 0, null);
+            await expect(firstPromise).rejects.toThrow('Authentication required');
+        });
+
+        it('passes the selected model to print mode via --model (free/paid selection actually applies)', async () => {
+            const { proc, emit } = createFakeProc();
+            const spawnCalls: unknown[][] = [];
+            mockedSpawn.mockImplementation((...args: any[]) => {
+                spawnCalls.push(args);
+                return proc as any;
+            });
+
+            const api = new BuddyBridgeAPI();
+            api.setCodebuddyPath('C:\\fake\\codebuddy.exe');
+            api.setAcpModel('hy4flash-free');
+            const gen = api.sendMessage('session-model', 'hello');
+
+            const firstPromise = gen.next();
+            emit('stdout', 'data', Buffer.from(JSON.stringify({ type: 'text', text: 'ok' }) + '\n'));
+            await firstPromise;
+            emit('', 'close', 0, null);
+            await gen.next();
+
+            const argv = spawnCalls[0][1] as string[];
+            expect(argv).toContain('--model');
+            expect(argv[argv.indexOf('--model') + 1]).toBe('hy4flash-free');
+        });
+
+        it('omits --model in print mode when following the CLI default', async () => {
+            const { proc, emit } = createFakeProc();
+            const spawnCalls: unknown[][] = [];
+            mockedSpawn.mockImplementation((...args: any[]) => {
+                spawnCalls.push(args);
+                return proc as any;
+            });
+
+            const api = new BuddyBridgeAPI();
+            api.setCodebuddyPath('C:\\fake\\codebuddy.exe');
+            api.setAcpModel('auto');
+            const gen = api.sendMessage('session-model-auto', 'hello');
+
+            const firstPromise = gen.next();
+            emit('stdout', 'data', Buffer.from(JSON.stringify({ type: 'text', text: 'ok' }) + '\n'));
+            await firstPromise;
+            emit('', 'close', 0, null);
+            await gen.next();
+
+            const argv = spawnCalls[0][1] as string[];
+            expect(argv).not.toContain('--model');
         });
 
         it('fires idle timeout when stdout AND stderr stay silent (control)', async () => {
@@ -459,6 +522,80 @@ describe('resolveCodebuddyPath', () => {
     });
 });
 
+describe('resolveCodebuddyPath (macOS ~/.codebuddy-cli)', () => {
+    const originalPlatform = process.platform;
+    const originalHome = process.env.HOME;
+    const originalCodebuddyPath = process.env.CODEBUDDY_PATH;
+    let tempDir: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-mac-cli-'));
+        const bin = path.join(tempDir, '.codebuddy-cli', 'bin');
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(path.join(bin, 'codebuddy'), '#!/usr/bin/env node\n');
+        process.env.HOME = tempDir;
+        delete process.env.CODEBUDDY_PATH;
+        Object.defineProperty(process, 'platform', { value: 'darwin' });
+    });
+
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+        process.env.HOME = originalHome;
+        if (originalCodebuddyPath !== undefined) {
+            process.env.CODEBUDDY_PATH = originalCodebuddyPath;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('finds the WorkBuddy npm-prefix install without relying on PATH', () => {
+        // 实测安装位置：npm prefix=~/.codebuddy-cli，bin/codebuddy 指向 @tencent-ai/codebuddy-code 入口；
+        // 该目录不在 GUI 应用继承的 PATH 里，必须出现在候选路径中。
+        expect(resolveCodebuddyPath('')).toBe(path.join(tempDir, '.codebuddy-cli', 'bin', 'codebuddy'));
+    });
+
+    it('treats a whitespace-only custom path as empty (auto-detect)', () => {
+        expect(resolveCodebuddyPath('   ')).toBe(path.join(tempDir, '.codebuddy-cli', 'bin', 'codebuddy'));
+    });
+
+    it('trims a custom path', () => {
+        expect(resolveCodebuddyPath('  /tmp/custom-codebuddy  ')).toBe('/tmp/custom-codebuddy');
+    });
+});
+
+describe('findNodeExecutable (macOS WorkBuddy node)', () => {
+    const originalPlatform = process.platform;
+    const originalHome = process.env.HOME;
+    const originalNvmBin = process.env.NVM_BIN;
+    let tempDir: string;
+    let nodePath: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-mac-node-'));
+        const nodeDir = path.join(tempDir, '.workbuddy', 'binaries', 'node', 'versions', '22.22.2-6', 'bin');
+        fs.mkdirSync(nodeDir, { recursive: true });
+        nodePath = path.join(nodeDir, 'node');
+        fs.writeFileSync(nodePath, '');
+        process.env.HOME = tempDir;
+        delete process.env.NVM_BIN;
+        Object.defineProperty(process, 'platform', { value: 'darwin' });
+    });
+
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+        process.env.HOME = originalHome;
+        if (originalNvmBin !== undefined) {
+            process.env.NVM_BIN = originalNvmBin;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('finds the WorkBuddy-bundled node under versions/<ver>/bin/node', () => {
+        // WorkBuddy node 候选排在系统目录（/usr/local/bin 等）之前，且 HOME 已指向临时目录，
+        // 因此这里不依赖真实系统 node，也不需要 mock fs。
+        expect(findNodeExecutable()).toBe(nodePath);
+    });
+});
+
 describe('killProcTree', () => {
     const originalPlatform = process.platform;
     let killSpy: jest.SpyInstance;
@@ -648,6 +785,38 @@ describe('parseStreamLine', () => {
     it('uses fallback text fields for unknown events', () => {
         const line = JSON.stringify({ type: 'unknown', content: 'fallback' });
         expect(parseStreamLine(line)).toEqual({ type: 'text', content: 'fallback' });
+    });
+
+    it('turns a plain-text login failure line into an error chunk (not assistant text)', () => {
+        const line = 'Authentication required. Please use /login.';
+        expect(parseStreamLine(line)).toEqual({ type: 'error', content: line });
+    });
+
+    it('turns a system/error event into an error chunk (login fails before any output)', () => {
+        const line = JSON.stringify({ type: 'system', subtype: 'error', error: 'Authentication required' });
+        expect(parseStreamLine(line)).toEqual({ type: 'error', content: 'Authentication required' });
+    });
+
+    it('turns an assistant "401 Unauthorized" text block into an error chunk (no flash of normal reply)', () => {
+        const line = JSON.stringify({
+            type: 'assistant',
+            message: { content: [{ type: 'text', text: '401 Unauthorized' }] },
+        });
+        expect(parseStreamLine(line)).toEqual({ type: 'error', content: '401 Unauthorized' });
+    });
+
+    it('turns a failed result event into an error chunk (real 2026-11-26 login-expired shape)', () => {
+        // 实测：CLI 退出码 0，先吐一条 assistant text "401 Unauthorized"，再看 result：
+        // {"type":"result","subtype":"error_during_execution","is_error":true,"errors":["401 Authentication required..."]}
+        const detail = '401 Authentication required. Please use /login command to sign in to your account';
+        const line = JSON.stringify({
+            type: 'result',
+            subtype: 'error_during_execution',
+            is_error: true,
+            errors: [detail],
+            usage: { input_tokens: 0, output_tokens: 0 },
+        });
+        expect(parseStreamLine(line)).toEqual({ type: 'error', content: detail });
     });
 
     it('returns null for unknown events without fallback text', () => {
@@ -981,5 +1150,114 @@ describe('sendMessage nodePath override (P2.6)', () => {
         } finally {
             fs.rmSync(tempDir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('classifyCliPath（P1.2 路径形态识别）', () => {
+    it.each([
+        ['win bundled', 'C:\\Users\\u\\AppData\\Local\\Programs\\WorkBuddy\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy.exe', 'bundled'],
+        ['mac bundled', '/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy', 'bundled'],
+        ['win npm shim', 'C:\\Users\\u\\AppData\\Roaming\\npm\\codebuddy.cmd', 'official'],
+        ['win .codebuddy-cli prefix', 'C:\\Users\\u\\.codebuddy-cli\\codebuddy.cmd', 'official'],
+        ['win Program Files nodejs', 'C:\\Program Files\\nodejs\\codebuddy.cmd', 'official'],
+        ['mac .codebuddy-cli', '/Users/u/.codebuddy-cli/bin/codebuddy', 'official'],
+        ['mac npm-global', '/Users/u/.npm-global/bin/codebuddy', 'official'],
+        ['mac homebrew', '/opt/homebrew/bin/codebuddy', 'official'],
+        ['custom unknown', 'C:\\tools\\my-codebuddy.exe', 'unknown'],
+        ['bare fallback', 'codebuddy', 'unknown'],
+    ])('%s → %s', (_label, cliPath, expected) => {
+        expect(classifyCliPath(cliPath as string)).toBe(expected);
+    });
+});
+
+describe('getConfigDirEnvWarning（P1.3 环境变量污染）', () => {
+    const originalConfigDir = process.env.CODEBUDDY_CONFIG_DIR;
+    const originalWorkbuddyDir = process.env.WORKBUDDY_CONFIG_DIR;
+
+    beforeEach(() => {
+        delete process.env.CODEBUDDY_CONFIG_DIR;
+        delete process.env.WORKBUDDY_CONFIG_DIR;
+    });
+    afterEach(() => {
+        if (originalConfigDir === undefined) delete process.env.CODEBUDDY_CONFIG_DIR;
+        else process.env.CODEBUDDY_CONFIG_DIR = originalConfigDir;
+        if (originalWorkbuddyDir === undefined) delete process.env.WORKBUDDY_CONFIG_DIR;
+        else process.env.WORKBUDDY_CONFIG_DIR = originalWorkbuddyDir;
+    });
+
+    it('detects WorkBuddy-injected config dirs (Windows / POSIX)', () => {
+        process.env.CODEBUDDY_CONFIG_DIR = 'C:\\Users\\u\\.workbuddy';
+        expect(getConfigDirEnvWarning()).toBe('C:\\Users\\u\\.workbuddy');
+        process.env.CODEBUDDY_CONFIG_DIR = '/Users/u/.workbuddy';
+        expect(getConfigDirEnvWarning()).toBe('/Users/u/.workbuddy');
+    });
+
+    it('reads WORKBUDDY_CONFIG_DIR as a fallback', () => {
+        process.env.WORKBUDDY_CONFIG_DIR = 'C:\\Users\\u\\.workbuddy\\';
+        expect(getConfigDirEnvWarning()).toBe('C:\\Users\\u\\.workbuddy\\');
+    });
+
+    it('ignores unrelated config dirs and empty values', () => {
+        process.env.CODEBUDDY_CONFIG_DIR = '/Users/u/.codebuddy';
+        expect(getConfigDirEnvWarning()).toBeNull();
+        delete process.env.CODEBUDDY_CONFIG_DIR;
+        expect(getConfigDirEnvWarning()).toBeNull();
+    });
+});
+
+describe('resolveCodebuddyPath 官方优先（P1.1）', () => {
+    const originalPlatform = process.platform;
+    const originalHome = process.env.HOME;
+    const originalUserProfile = process.env.USERPROFILE;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalCodebuddyPath = process.env.CODEBUDDY_PATH;
+    const originalPath = process.env.PATH;
+    const originalNvmBin = process.env.NVM_BIN;
+    const originalNpmPrefix = process.env.npm_config_prefix;
+    let tempDir: string;
+    let bundledExe: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-order-'));
+        fs.mkdirSync(path.join(tempDir, 'npm'));
+        fs.writeFileSync(path.join(tempDir, 'npm', 'codebuddy.cmd'), '');
+        const bundledDir = path.join(tempDir, 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin');
+        fs.mkdirSync(bundledDir, { recursive: true });
+        bundledExe = path.join(bundledDir, 'codebuddy.exe');
+        fs.writeFileSync(bundledExe, '');
+        process.env.HOME = tempDir;
+        process.env.USERPROFILE = tempDir;
+        process.env.APPDATA = tempDir;
+        process.env.LOCALAPPDATA = tempDir;
+        delete process.env.CODEBUDDY_PATH;
+        delete process.env.NVM_BIN;
+        delete process.env.npm_config_prefix;
+        process.env.PATH = '/nonexistent-path-for-bb-test';
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+    });
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+        process.env.HOME = originalHome;
+        if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = originalUserProfile;
+        if (originalAppData === undefined) delete process.env.APPDATA;
+        else process.env.APPDATA = originalAppData;
+        if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = originalLocalAppData;
+        if (originalCodebuddyPath !== undefined) process.env.CODEBUDDY_PATH = originalCodebuddyPath;
+        process.env.PATH = originalPath;
+        if (originalNvmBin !== undefined) process.env.NVM_BIN = originalNvmBin;
+        if (originalNpmPrefix !== undefined) process.env.npm_config_prefix = originalNpmPrefix;
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('prefers the official npm CLI over the bundled WorkBuddy CLI', () => {
+        expect(resolveCodebuddyPath('')).toBe(path.join(tempDir, 'npm', 'codebuddy.cmd'));
+    });
+
+    it('falls back to the bundled CLI only when no official CLI exists', () => {
+        fs.rmSync(path.join(tempDir, 'npm'), { recursive: true, force: true });
+        expect(resolveCodebuddyPath('')).toBe(bundledExe);
     });
 });

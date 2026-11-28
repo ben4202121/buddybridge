@@ -13,7 +13,7 @@
 import { homedir } from 'os';
 import { join } from 'path';
 import { statSync } from 'fs';
-import { readFile, mkdir, writeFile } from 'fs/promises';
+import { readFile, readdir, mkdir, stat, writeFile } from 'fs/promises';
 import { LLM_WIKI_PERMISSIONS } from './llm-wiki';
 
 /** CLI 全局配置文件路径（~/.codebuddy/settings.json）。 */
@@ -104,7 +104,7 @@ export interface AuthApplyResult {
  * 应用授权补丁：读 → 补 → 写 ~/.codebuddy/settings.json（不存在则建目录+文件）。
  * 幂等：已授权时直接返回 already，不改写文件。
  */
-/** 读取 ~/.codebuddy/settings.json（文件不存在/为空/解析失败 → null）。 */
+/** 读 `~/.codebuddy/settings.json`（文件不存在/为空/解析失败 → null）。 */
 export async function readCliSettings(homeDir: string = homedir()): Promise<unknown> {
     let raw: string;
     try {
@@ -135,6 +135,72 @@ export function hasCliLoginTraces(homeDir: string = homedir()): boolean {
             if (st) return true;
         } catch {
             /* 该标记不存在，继续看下一个 */
+        }
+    }
+    return false;
+}
+
+// ==================== 登录成功检测（P2 引导式登录）====================
+
+/**
+ * CLI 登录成功时的日志行（实测 2026-11-26）：
+ *   `[2026/11/26 22:12:19.961] [Info] ... userId changed:  -> <uuid>`
+ * `<init> -> <empty>` 这类不是有效登录，UUID 校验会排除。
+ */
+const LOGIN_EVENT_LINE = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\].*?userId changed:.*?->\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
+
+/**
+ * sinceMs 之后是否出现过「登录成功」的日志记录（只读日志，不读/不碰 token）。
+ * 引导式登录用它做「登录完成自动发现」与「重新检测」，避免让用户盲目发消息试探。
+ * 日志目录：~/.codebuddy/logs/<YYYY-MM-DD>/<project>__*.log（只扫最近两天）。
+ */
+export async function hasLoginEventSince(
+    sinceMs: number,
+    homeDir: string = homedir(),
+): Promise<boolean> {
+    const logsRoot = join(homeDir, '.codebuddy', 'logs');
+    let days: string[];
+    try {
+        days = (await readdir(logsRoot, { withFileTypes: true }))
+            .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name))
+            .map((e) => e.name)
+            .sort()
+            .slice(-2);
+    } catch {
+        return false;
+    }
+
+    for (const day of days) {
+        const dir = join(logsRoot, day);
+        let files: string[];
+        try {
+            files = (await readdir(dir)).filter((f) => f.endsWith('.log'));
+        } catch {
+            continue;
+        }
+        for (const f of files) {
+            const filePath = join(dir, f);
+            try {
+                // 登录会往日志里写行并更新 mtime：只读最近改动过的文件，避免扫全量日志
+                const st = await stat(filePath);
+                if (st.mtimeMs < sinceMs - 5 * 60_000) continue;
+                const text = await readFile(filePath, 'utf-8');
+                for (const raw of text.split('\n')) {
+                    const m = LOGIN_EVENT_LINE.exec(raw.trim());
+                    if (!m) continue;
+                    const ts = new Date(
+                        Number(m[1]),
+                        Number(m[2]) - 1,
+                        Number(m[3]),
+                        Number(m[4]),
+                        Number(m[5]),
+                        Number(m[6]),
+                        Number(m[7] ?? '0'),
+                    ).getTime();
+                    // 5 秒容差：日志时间戳与插件时钟可能有毫秒级偏差
+                    if (Number.isFinite(ts) && ts >= sinceMs - 5_000) return true;
+                }
+            } catch { /* 文件被删/无权限：忽略 */ }
         }
     }
     return false;

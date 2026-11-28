@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> **⚠️ Windows only.** macOS / Linux are not supported yet.
+> **⚠️ Desktop only.** Windows and macOS are supported (Linux untested).
 > **Requires Obsidian 1.7.2+.**
 
 BuddyBridge is an unofficial Obsidian plugin that connects your vault to the local WorkBuddy / CodeBuddy CLI as an AI assistant in a side panel. It streams responses in real time, shows thinking steps and tool-call cards, injects your current note as context, and restores conversation history across restarts — your notes and chat stay inside Obsidian.
@@ -14,8 +14,8 @@ BuddyBridge is an unofficial Obsidian plugin that connects your vault to the loc
 ## Requirements
 
 - **Obsidian 1.7.2 or later** (desktop).
-- **Windows** (macOS / Linux are not supported yet).
-- **A CodeBuddy CLI that can sign in independently on this machine.** Recommended: install the official standalone npm package `@tencent-ai/codebuddy-code` (provides the `codebuddy` / `cbc` commands), then run `codebuddy /login` once. The CLI **bundled inside WorkBuddy** (`resources\app.asar.unpacked\cli\bin\`) keeps its credentials tied to the WorkBuddy desktop process and is a partial (lite-WB) build that generally cannot launch on its own when spawned by a third-party host such as Obsidian — always prefer the standalone npm CLI.
+- **Windows or macOS** (Linux untested).
+- **A CodeBuddy CLI that can sign in independently on this machine.** Recommended: install the official standalone npm package `@tencent-ai/codebuddy-code` (provides the `codebuddy` / `cbc` commands), then launch `codebuddy` in a terminal and type `/login` once. `/login` is a slash command **inside** the CLI — passing it as a command-line argument is treated as a normal prompt in CLI 2.187+. The CLI **bundled inside WorkBuddy** (`resources\app.asar.unpacked\cli\bin\`) keeps its credentials tied to the WorkBuddy desktop process and is a partial (lite-WB) build that generally cannot launch on its own when spawned by a third-party host such as Obsidian — always prefer the standalone npm CLI.
 
 ## Installation
 
@@ -28,7 +28,7 @@ BuddyBridge is an unofficial Obsidian plugin that connects your vault to the loc
 
 BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin detects the CLI is unusable, it shows a **"Configure CodeBuddy CLI"** banner at the top of the chat panel — click **Copy setup prompt**, then paste it into the WorkBuddy dialog and send it once. WorkBuddy will **install the official standalone CLI** (`@tencent-ai/codebuddy-code`) using its bundled Node and guide you through signing in — all you do is paste one message and authorize once.
 
-> **Always use the standalone CLI for the chat to work.** WorkBuddy installs it via npm (`@tencent-ai/codebuddy-code`), then you sign in once (`codebuddy /login`). The WorkBuddy-bundled CLI is a partial (lite-WB) build that can't launch on its own when spawned by a host like Obsidian and will report `Cannot find module '../dist/codebuddy'` or `Authentication required` — that is the most common cause of errors. If the banner isn't available, install manually: `npm install -g @tencent-ai/codebuddy-code`, then `codebuddy /login`, and fill the **full `codebuddy.cmd` path** (not its folder) into **Settings → BuddyBridge → CodeBuddy path**.
+> **Always use the standalone CLI for the chat to work.** WorkBuddy installs it via npm (`@tencent-ai/codebuddy-code`), then you sign in once (launch `codebuddy`, type `/login`). The WorkBuddy-bundled CLI is a partial (lite-WB) build that can't launch on its own when spawned by a host like Obsidian and will report `Cannot find module '../dist/codebuddy'` or `Authentication required` — that is the most common cause of errors. If the banner isn't available, install manually: `npm install -g @tencent-ai/codebuddy-code`, then launch `codebuddy` and type `/login`, and fill the **full `codebuddy.cmd` path** (not its folder) into **Settings → BuddyBridge → CodeBuddy path**.
 
 ## Usage
 
@@ -47,7 +47,7 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 - Vault-aware context injection (current note path is injected automatically)
 - Current-note awareness: the active note's path is attached to each message
 - Conversation persistence across Obsidian restarts
-- Automatic CodeBuddy / Node.js path discovery on Windows
+- Automatic CodeBuddy / Node.js path discovery on Windows and macOS
 - Configurable CLI path in settings
 
 ## Troubleshooting
@@ -55,7 +55,7 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 | Symptom | Cause | Solution |
 |---|---|---|
 | `Cannot find codebuddy CLI` | Auto-detection failed | Fill the **CodeBuddy path** in plugin settings with the full `codebuddy.cmd` path (not its folder), or use WorkBuddy to install the standalone CLI |
-| `Authentication required… /login` | The CLI isn't signed in (common with the bundled CLI, whose creds are tied to the desktop app) | Use the standalone CLI: let WorkBuddy install `@tencent-ai/codebuddy-code`, or run `npm install -g @tencent-ai/codebuddy-code` then `codebuddy /login` once |
+| `Authentication required… /login` | The CLI isn't signed in (common with the bundled CLI, whose creds are tied to the desktop app) | Use the standalone CLI: let WorkBuddy install `@tencent-ai/codebuddy-code`, or run `npm install -g @tencent-ai/codebuddy-code`, then launch `codebuddy` and type `/login` once |
 | `Cannot find Node.js` | Node.js is not configured | Run the first-time environment setup prompt (Chinese section below) |
 | Stuck on "Thinking..." | Streaming ended without text chunks | Fixed in v1.0.11 |
 
@@ -84,8 +84,8 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 
 ## 前置条件
 
-1. 已安装 **Obsidian**（≥ 1.7.2），Windows 系统
-2. 已安装**可独立登录的官方 CodeBuddy CLI**：推荐使用 WorkBuddy 帮你在 Obsidian 里完成一次配置（复制引导条里的配置提示词给 WorkBuddy 执行，它会用自带 Node 安装 `@tencent-ai/codebuddy-code` 并引导你登录）；或手动 `npm install -g @tencent-ai/codebuddy-code`，再执行一次 `codebuddy /login` 登录
+1. 已安装 **Obsidian**（≥ 1.7.2），Windows 或 macOS（Linux 未验证）
+2. 已安装**可独立登录的官方 CodeBuddy CLI**：推荐使用 WorkBuddy 帮你在 Obsidian 里完成一次配置（复制引导条里的配置提示词给 WorkBuddy 执行，它会用自带 Node 安装 `@tencent-ai/codebuddy-code` 并引导你登录）；或手动 `npm install -g @tencent-ai/codebuddy-code`，再启动 `codebuddy` 并在界面里输入 `/login` 登录
 3. WorkBuddy 桌面版（≥ 5.0.5）为**来源与宿主**：用户本就用 WorkBuddy 时，其自带的 node 可用来装独立 CLI。注意其**内置 CLI**（`resources\app.asar.unpacked\cli\bin\`）是 lite-WB 局部构建，凭据绑定桌面端、在 Obsidian 等第三方宿主中通常无法独立启动/认证——**请始终使用独立 CLI，不要依赖内置 CLI**
 
 ## 首次使用：环境初始化
@@ -96,11 +96,11 @@ BuddyBridge 需要一个可独立登录的 CodeBuddy CLI。若插件检测到 CL
 
 1. 用 WorkBuddy 自带的 Node（`~/.workbuddy/binaries/node/versions/*/node.exe`）确认 npm 可用；
 2. `npm install -g @tencent-ai/codebuddy-code` 安装官方独立 CodeBuddy CLI；
-3. 运行 `codebuddy /login`，引导用户用腾讯云账号完成一次登录（登录态落在 `~/.codebuddy`）；
+3. 启动 `codebuddy`，在界面里输入 `/login` 并回车，引导用户用腾讯云账号完成一次登录（登录态落在 `~/.codebuddy`；注意 `/login` 是界面内的斜杠命令，作为命令行参数会被当成普通提问）；
 4. （可选）给 Vault 配读写权限：插件设置里「一键授权」；
 5. 把 `codebuddy.cmd` 的完整路径回报给用户/插件（通常 `C:\Users\<你>\AppData\Roaming\npm\codebuddy.cmd`）。
 
-若你不想通过 WorkBuddy 引导，也可手动完成：`npm install -g @tencent-ai/codebuddy-code` → `codebuddy /login`（登录一次）→ 在插件**设置 → CodeBuddy 路径**里填 `codebuddy.cmd` 的**完整文件路径**（注意是 `.cmd` 文件本身，不是它所在的目录）。
+若你不想通过 WorkBuddy 引导，也可手动完成：`npm install -g @tencent-ai/codebuddy-code` → 启动 `codebuddy` 后输入 `/login`（登录一次）→ 在插件**设置 → CodeBuddy 路径**里填 `codebuddy.cmd` 的**完整文件路径**（注意是 `.cmd` 文件本身，不是它所在的目录）。
 
 完成后**完全重启 Obsidian**（系统托盘退出，不是只关窗口），BuddyBridge 即可正常使用。
 
@@ -134,7 +134,7 @@ BuddyBridge 需要一个可独立登录的 CodeBuddy CLI。若插件检测到 CL
 | 现象                          | 原因                       | 解决                         |
 | --------------------------- | ------------------------ | -------------------------- |
 | `找不到 codebuddy CLI`         | 自动检测未找到（如自定义安装路径） | 在插件设置中手动填写 `codebuddy.cmd` 的**完整路径**（非目录），或用 WorkBuddy 引导安装独立 CLI |
-| `Authentication required`（提示 /login） | CLI 未登录（常见于用内置 CLI，其凭据绑定桌面端、无法在 Obsidian 独立认证） | 用独立 CLI：让 WorkBuddy 安装 `@tencent-ai/codebuddy-code`，或手动 `npm install -g @tencent-ai/codebuddy-code`，再执行一次 `codebuddy /login` |
+| `Authentication required`（提示 /login） | CLI 未登录（常见于用内置 CLI，其凭据绑定桌面端、无法在 Obsidian 独立认证） | 用独立 CLI：让 WorkBuddy 安装 `@tencent-ai/codebuddy-code`，或手动 `npm install -g @tencent-ai/codebuddy-code`，再启动 `codebuddy` 并输入 `/login` 登录 |
 | `找不到 Node.js 来运行 codebuddy` | Node.js 未正确配置            | 完成上方的「环境初始化」               |
 | 一直显示「思考中」              | 流式结束未清理占位元素           | 已在 v1.0.11 修复                |
 | 重启后对话丢失                 | chatView 未正确持有导致无法加载历史 | 已在 v1.0.11 修复                |

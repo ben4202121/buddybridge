@@ -112,12 +112,16 @@ const ZH: Record<string, string> = {
     'error.retryAria': '重试上次发送',
     'error.hintPath': '请在设置中指定正确的 CodeBuddy 路径，或确认已安装 WorkBuddy 桌面版。',
     'error.hintNode': '请确认 Node.js 已正确安装，或运行环境初始化提示词。',
-    'error.hintTimeout': '请求超时，请重试。',
+    'error.hintTimeout': '请求超时，请重试。若长时间未使用 CodeBuddy，登录可能已失效——在独立终端启动 codebuddy，在界面内输入 /login 回车重新登录后重试。',
+    'error.hintRelogin': 'CodeBuddy CLI 登录已失效（长时间未使用会过期）。请在独立终端启动 codebuddy，在界面内输入 /login 回车重新登录，完成后重试。',
+    'error.hintBundledCli': '当前使用的是 WorkBuddy 内置 CLI，它通常无法独立运行或登录。请安装官方独立 CLI：npm install -g @tencent-ai/codebuddy-code，在独立终端启动它并输入 /login 登录，再把它的完整路径填到设置里。',
+    'error.hintEnvPolluted': '当前进程继承了 WorkBuddy 的配置目录环境变量（{dir}），CLI 会去错误目录读取登录态——这里报「未登录」多半是假警报。请从系统直接启动 Obsidian（或移除该环境变量）后重试；若登录确实过期，再重新登录。',
+    'error.hintNoOutput': 'CLI 没有返回任何内容。可能是登录已失效、进程被中断或网络问题：先重试一次；若仍无回复，请在独立终端启动 codebuddy，输入 /login 重新登录。',
     'error.hintInit': '还需要配置可用的 CodeBuddy CLI（复制配置提示词到 WorkBuddy 执行，安装并完成登录）。',
 
     // 档 1 无感初始化 · 引导条（独立 CLI 主线）
     'init.bannerTitle': 'BuddyBridge 需要先配置可用的 CodeBuddy CLI',
-    'init.bannerDesc': '本插件通过本地 CodeBuddy CLI 调用 AI。请完成一次配置（WorkBuddy 会帮你安装并登录），之后即可正常对话。',
+    'init.bannerDesc': '本插件通过官方 CodeBuddy CLI 调用 AI。请完成一次配置（WorkBuddy 会帮你安装并登录），之后即可正常对话。注意：WorkBuddy 安装包内置的 lite CLI 通常无法独立运行/登录，请使用官方独立 CLI。',
     'init.copyBtn': '复制配置提示词',
     'init.copied': '已复制。请在 WorkBuddy 的对话框中粘贴并发送，按它的指引安装 CodeBuddy CLI 并完成登录，然后完全重启 Obsidian。',
     'init.copyFail': '复制失败，请在插件安装目录或仓库中查看配置提示词。',
@@ -133,9 +137,18 @@ const ZH: Record<string, string> = {
     'init.authDone': '授权完成：已把 Vault 写入 {path}（建议重启 CodeBuddy 后生效）。',
     'init.authFail': '授权失败：{msg}',
 
+    // 登录失效（relogin 模式）
+    'init.reloginTitle': 'CodeBuddy CLI 登录已失效',
+    'init.reloginDesc': '长时间未使用 CodeBuddy 会导致登录过期。请在独立终端（PowerShell / Terminal）运行下面这条命令进入 CLI 界面，然后输入 /login 并回车，按提示在浏览器完成登录，再点「重新检测」。（/login 必须是在 CLI 界面里输入的斜杠命令，不能作为命令行参数。WorkBuddy 里的积分也不能代替 CodeBuddy CLI 的登录。）',
+    'init.reloginCopyBtn': '复制登录启动命令',
+    'init.reloginCopied': '已复制：{cmd}　运行它进入 CLI 界面，输入 /login 回车，完成浏览器授权后点「重新检测」。',
+    'init.reloginRetestBtn': '重新检测登录状态',
+    'init.reloginDetected': '检测到新的登录成功记录：CodeBuddy CLI 登录已恢复。',
+    'init.reloginNotFound': '还没检测到登录成功的记录。请确认：① 已在独立终端运行上面的启动命令；② 在 CLI 界面里输入了 /login 并回车；③ 浏览器授权在 5 分钟内完成（超时需重来）。完成后点「重新检测」。',
+
     // 消息占位 / 前缀
     'msg.stopped': '（已停止）',
-    'msg.noResponse': '（无响应，请重试）',
+    'msg.noResponse': '（无响应：CLI 没有返回任何内容）',
     'msg.errorPrefix': '错误: ',
     'role.user': '用户',
     'role.assistant': '助手',
@@ -144,6 +157,7 @@ const ZH: Record<string, string> = {
     'notice.convFull': '对话已满（最多 {max} 个），请先删除旧对话再新建',
     'notice.requestFail': '请求失败: {msg}',
     'notice.gatewayEmpty': '上游网关无输出（Empty stream），已重置会话，请重试',
+    'notice.permissionDenied': '工具「{name}」需要审批，当前版本尚未提供交互审批，已自动拒绝。可在设置里改权限模式（acceptEdits / bypassPermissions）。',
 
     // 队列
     'queue.delete': '删除该条',
@@ -163,8 +177,10 @@ const ZH: Record<string, string> = {
     // 设置页
     'tab.heading.connection': '连接配置',
     'settings.pathName': 'CodeBuddy 路径',
-    'settings.pathDesc': 'codebuddy 可执行文件路径。如 WorkBuddy 自定义安装，路径通常为：安装目录\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy（右键 WorkBuddy 快捷方式 → 打开文件位置 可找到安装目录）',
-    'settings.pathPlaceholder': 'WorkBuddy安装目录\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy',
+    'settings.pathDesc': '留空即自动检测（推荐）。自动检测优先选择官方独立 CLI（npm 全局安装、~/.codebuddy-cli 等）；如需手动指定，请填 codebuddy 可执行文件的完整路径。⚠️ 不要填 WorkBuddy 内置的 resources\\app.asar.unpacked\\cli\\bin 路径——那是 lite 构建，通常无法独立运行/登录。',
+    'settings.pathPlaceholder': '留空自动检测（推荐）',
+    'settings.pathClearTooltip': '清空路径，改为自动检测',
+    'settings.pathCleared': '已清空路径，改为自动检测（下一条消息生效）',
     'settings.nodeName': 'Node 路径（可选）',
     'settings.nodeDesc': '留空自动检测。仅当以纯脚本方式启动 codebuddy（非 .exe/.cmd）时使用。',
     'settings.autoDetect': '自动检测',
@@ -182,7 +198,7 @@ const ZH: Record<string, string> = {
     'settings.permissionDontAsk': 'dontAsk（自动执行）',
     'settings.permissionBypass': 'bypassPermissions（绕过全部）',
     'settings.modelName': '默认模型',
-    'settings.modelDesc': '仅 ACP 传输生效，下一条消息前自动切换（重建进程并续接上下文，不丢历史）；免费模型自动识别（如 hy3 / hy4）。「跟随 CLI 默认」则不传 --model。',
+    'settings.modelDesc': 'print 与 ACP 传输均生效（print 随每条消息传 --model；ACP 在下一条消息前切换并续接上下文）。「跟随 CLI 默认」则不传 --model。免费标记来自 CLI 本地缓存，可能过时，请以 CLI 实际可用为准。',
     'settings.modelAuto': '跟随 CLI 默认',
     'settings.modelFree': '免费',
     'tab.heading.injection': '上下文注入',
@@ -298,12 +314,16 @@ const EN: Record<string, string> = {
     'error.retryAria': 'Retry last send',
     'error.hintPath': 'Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.',
     'error.hintNode': 'Confirm Node.js is installed correctly, or run the environment setup prompt.',
-    'error.hintTimeout': 'Request timed out, please retry.',
+    'error.hintTimeout': 'Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired — open codebuddy in a standalone terminal, type /login and press Enter, then retry.',
+    'error.hintRelogin': 'The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open codebuddy in a standalone terminal, type /login and press Enter, then retry.',
+    'error.hintBundledCli': 'You are using the CLI bundled inside WorkBuddy, which usually cannot run or sign in on its own. Install the official standalone CLI: npm install -g @tencent-ai/codebuddy-code, open it in a standalone terminal, type /login, then set its full path in settings.',
+    'error.hintEnvPolluted': 'This process inherited WorkBuddy’s config-directory environment variable ({dir}), so the CLI reads the wrong login state — the “not signed in” error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.',
+    'error.hintNoOutput': 'The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open codebuddy in a standalone terminal and type /login.',
     'error.hintInit': 'BuddyBridge needs a usable CodeBuddy CLI configured (paste the setup prompt into WorkBuddy; it installs and signs in for you).',
 
     // 档 1 无感初始化 · 引导条 (v1 init banner, standalone-CLI primary)
     'init.bannerTitle': 'BuddyBridge needs a usable CodeBuddy CLI configured',
-    'init.bannerDesc': 'This plugin uses a local CodeBuddy CLI for AI. Complete one setup (WorkBuddy will install and sign in for you), then you can chat.',
+    'init.bannerDesc': 'This plugin uses the official CodeBuddy CLI for AI. Complete one setup (WorkBuddy will install and sign in for you), then you can chat. Note: the lite CLI bundled inside WorkBuddy usually cannot run or sign in on its own — use the official standalone CLI.',
     'init.copyBtn': 'Copy setup prompt',
     'init.copied': 'Copied. Paste it into the WorkBuddy dialog and send; follow its steps to install CodeBuddy CLI and sign in, then fully restart Obsidian.',
     'init.copyFail': 'Copy failed. Find the setup prompt in the plugin folder or repository.',
@@ -319,8 +339,17 @@ const EN: Record<string, string> = {
     'init.authDone': 'Authorized: Vault written to {path} (recommend restarting CodeBuddy to take effect).',
     'init.authFail': 'Authorization failed: {msg}',
 
+    // Expired login (relogin mode)
+    'init.reloginTitle': 'The CodeBuddy CLI login has expired',
+    'init.reloginDesc': 'CodeBuddy sign-ins expire after long periods of disuse. Run the command below in a standalone terminal (PowerShell / Terminal) to open the CLI, then type /login and press Enter, finish signing in via the browser, and click “Re-check”. (/login is a slash command inside the CLI — passing it as a command-line argument is treated as a normal prompt. WorkBuddy credits do not replace a CodeBuddy CLI sign-in.)',
+    'init.reloginCopyBtn': 'Copy login launch command',
+    'init.reloginCopied': 'Copied: {cmd} — run it to open the CLI, type /login, finish the browser sign-in, then click “Re-check”.',
+    'init.reloginRetestBtn': 'Re-check login',
+    'init.reloginDetected': 'A new successful login was detected: the CodeBuddy CLI login is restored.',
+    'init.reloginNotFound': 'No successful login has been detected yet. Check that: ① you ran the launch command above in a standalone terminal; ② you typed /login in the CLI and pressed Enter; ③ the browser authorization finished within 5 minutes (otherwise retry). Then click “Re-check”.',
+
     'msg.stopped': ' (stopped)',
-    'msg.noResponse': ' (no response, please retry)',
+    'msg.noResponse': ' (no response: the CLI returned nothing)',
     'msg.errorPrefix': 'Error: ',
     'role.user': 'User',
     'role.assistant': 'Assistant',
@@ -328,6 +357,7 @@ const EN: Record<string, string> = {
     'notice.convFull': 'Conversation limit reached (max {max}), delete an old conversation first',
     'notice.requestFail': 'Request failed: {msg}',
     'notice.gatewayEmpty': 'Gateway returned empty stream, session has been reset, please retry',
+    'notice.permissionDenied': 'Tool “{name}” needs approval. Interactive approval is not available yet, so it was auto-rejected. Change the permission mode in settings (acceptEdits / bypassPermissions) if needed.',
 
     'queue.delete': 'Remove this item',
 
@@ -343,8 +373,10 @@ const EN: Record<string, string> = {
 
     'tab.heading.connection': 'Connection',
     'settings.pathName': 'CodeBuddy path',
-    'settings.pathDesc': 'Path to the codebuddy executable. For a custom WorkBuddy install, the path is usually: install-dir\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy (right-click the WorkBuddy shortcut → Open file location to find the install dir)',
-    'settings.pathPlaceholder': 'WorkBuddy install dir\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy',
+    'settings.pathDesc': 'Leave empty to auto-detect (recommended). Auto-detection prefers the official standalone CLI (npm global install, ~/.codebuddy-cli, etc.); fill the full path of the codebuddy executable only if detection fails. ⚠️ Do not use WorkBuddy’s bundled resources\\app.asar.unpacked\\cli\\bin path — that lite build usually cannot run or sign in on its own.',
+    'settings.pathPlaceholder': 'Leave empty to auto-detect (recommended)',
+    'settings.pathClearTooltip': 'Clear the path and switch back to auto-detection',
+    'settings.pathCleared': 'Path cleared; auto-detection will be used for the next message.',
     'settings.nodeName': 'Node path (optional)',
     'settings.nodeDesc': 'Leave empty for auto-detection. Only used when codebuddy is launched as a bare script (not .exe/.cmd).',
     'settings.autoDetect': 'Auto-detect',
@@ -362,7 +394,7 @@ const EN: Record<string, string> = {
     'settings.permissionDontAsk': 'dontAsk (auto-run all)',
     'settings.permissionBypass': 'bypassPermissions (bypass all)',
     'settings.modelName': 'Default model',
-    'settings.modelDesc': 'Applies to ACP only; takes effect before your next message (the process restarts and resumes context, no history lost). Free models auto-detected (e.g. hy3 / hy4); "Follow CLI default" passes no --model.',
+    'settings.modelDesc': 'Applies to both print and ACP (print passes --model per message; ACP switches before the next message and resumes context). "Follow CLI default" passes no --model. Free tags come from the CLI cache and may be stale; trust what the CLI actually accepts.',
     'settings.modelAuto': 'Follow CLI default',
     'settings.modelFree': 'Free',
     'tab.heading.injection': 'Context injection',

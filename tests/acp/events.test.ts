@@ -1,4 +1,4 @@
-import { mapAcpEvent, parseToolCall, extractUsage } from '../../src/acp/events';
+import { mapAcpEvent, parseToolCall, extractUsage, parsePromptFailure } from '../../src/acp/events';
 
 // fixture 形状来自真实抓包 .repro/acp_stream.jsonl（2026-09-07，codebuddy --acp default 模式）
 const msgChunk = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '目录里只有一个文件' } };
@@ -161,3 +161,47 @@ describe('extractUsage 用量提取', () => {
     });
 });
 
+
+// 实测抓包（2026-11-26，登录过期）：session/prompt 正常 resolve，但 stopReason='refusal'，
+// 真实错误在 _meta['codebuddy.ai/errorMessage']（JSON 字符串）。以前 manager 当 done → 无响应。
+describe('parsePromptFailure 失败结果解析', () => {
+    const realErrorMessage = JSON.stringify({
+        code: -32000,
+        message: 'Authentication required',
+        data: {
+            statusCode: 401,
+            details: '401 Authentication required. Please use /login command to sign in to your account (auth-type:cli-external-link,token-type:Bearer)',
+            code: 401,
+            category: 'auth',
+        },
+    });
+
+    it('解析 errorMessage JSON 字符串 → 取 data.details（含可读的登录提示）', () => {
+        const detail = parsePromptFailure({
+            stopReason: 'refusal',
+            userMessageId: 'u1',
+            _meta: { 'codebuddy.ai/errorMessage': realErrorMessage, 'codebuddy.ai/outcome': 'FAILED_MODEL_REQUEST' },
+        });
+        expect(detail).toContain('Authentication required');
+        expect(detail).toContain('/login');
+    });
+
+    it('errorMessage 非 JSON → 原样返回', () => {
+        expect(parsePromptFailure({
+            stopReason: 'refusal',
+            _meta: { 'codebuddy.ai/errorMessage': 'plain failure text' },
+        })).toBe('plain failure text');
+    });
+
+    it('无 errorMessage 但 stopReason=refusal → 仍视为失败', () => {
+        const detail = parsePromptFailure({ stopReason: 'refusal' });
+        expect(detail).toBeTruthy();
+        expect(detail).toContain('拒绝');
+    });
+
+    it('正常结果（end_turn）→ null', () => {
+        expect(parsePromptFailure({ stopReason: 'end_turn' })).toBeNull();
+        expect(parsePromptFailure({})).toBeNull();
+        expect(parsePromptFailure(null)).toBeNull();
+    });
+});

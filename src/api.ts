@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { getErrorMessage, getNumber, getString, isObject } from './types';
 import { AcpSessionManager } from './acp/manager';
+import { isAuthFailureMessage, isAuthFailureText } from './chat/auth';
 
 const TIMEOUT = 60_000; // 60 秒空闲超时：连续无输出即判卡死（v2.7.1 由固定总超时改为空闲超时）
 
@@ -59,6 +60,12 @@ interface MessageBlock {
 
 interface StreamEvent {
     type: string;
+    /** system 事件的子类型（如 'init' / 'status' / 'error'） */
+    subtype?: string;
+    /** result 事件是否失败（登录过期时 result.is_error=true，且退出码仍为 0） */
+    isError?: boolean;
+    /** result 事件的错误明细（errors[0] 为可读信息） */
+    errors?: string[];
     thinking?: string;
     text?: string;
     name?: string;
@@ -121,14 +128,26 @@ export function findNodeExecutable(): string | null {
             path.join(home, '.local', 'bin'),
             path.join(home, '.npm-global', 'bin'),
             path.join(home, '.volta', 'bin'),
-            path.join(home, 'bin', 'codebuddy'),
-            '/usr/local/bin/codebuddy',
-            '/opt/homebrew/bin/codebuddy',
         );
         const nvmBin = process.env.NVM_BIN;
         if (nvmBin) {
             nodeDirs.push(nvmBin);
         }
+
+        // WorkBuddy 自带 Node（macOS 布局：versions/<ver>/bin/node，与 Windows 同根目录）。
+        // 放在系统目录之前：它是 WorkBuddy 验证过 ≥18 的同款运行时，且不依赖 PATH。
+        if (home) {
+            const wbNodeVersionsDir = path.join(home, '.workbuddy', 'binaries', 'node', 'versions');
+            try {
+                const versions = fs.readdirSync(wbNodeVersionsDir);
+                for (const v of versions) {
+                    nodeDirs.push(path.join(wbNodeVersionsDir, v, 'bin'));
+                }
+            } catch { /* ignore missing directory */ }
+        }
+
+        // 直接检查常见 node 安装目录（原来误写成 <dir>/codebuddy/node，形同没查）
+        nodeDirs.push('/usr/local/bin', '/opt/homebrew/bin');
     }
 
     for (const dir of nodeDirs) {
@@ -148,11 +167,61 @@ export function findNodeExecutable(): string | null {
 
 // ===== CodeBuddy CLI 路径查找 =====
 
+export type CliKind = 'official' | 'bundled' | 'unknown';
+
+/**
+ * 仅凭路径形态判断 CLI 来源（不读配置、不 spawn）：P1 的候选排序与错误文案用。
+ * - official：官方独立 CLI（npm 全局 / ~/.codebuddy-cli / Homebrew / 常见 bin）
+ * - bundled：WorkBuddy 安装包内置的 lite CLI（resources/app.asar.unpacked/cli/bin）
+ * - unknown：用户自定义路径等无法判断的情况
+ */
+export function classifyCliPath(cliPath: string): CliKind {
+    if (!cliPath || cliPath === 'codebuddy') return 'unknown';
+    const p = cliPath.replace(/\\/g, '/').toLowerCase();
+    // 安装包内置：WorkBuddy*/resources/app.asar.unpacked/cli/(bin)
+    if (p.includes('workbuddy') && p.includes('app.asar.unpacked/cli/')) return 'bundled';
+    if (p.includes('app.asar.unpacked/cli/bin/')) return 'bundled';
+    if (
+        p.includes('/.codebuddy-cli/')
+        || p.includes('/.npm-global/')
+        || p.includes('/appdata/roaming/npm/')
+        || p.includes('/appdata/local/programs/nodejs/')
+        || p.includes('/program files/nodejs/')
+        || p.includes('/program files (x86)/nodejs/')
+        || p.includes('/.local/bin/')
+        || p.includes('/.volta/')
+        || p.includes('/usr/local/bin/')
+        || p.includes('/opt/homebrew/bin/')
+    ) {
+        return 'official';
+    }
+    return 'unknown';
+}
+
+/**
+ * 检测当前进程是否继承了 WorkBuddy 的配置目录环境变量（P1.3）。
+ * WorkBuddy 会给派生进程注入 CODEBUDDY_CONFIG_DIR=.workbuddy，CLI 会去错误目录读登录态，
+ * 表现为恒定的「未登录」假阴性。不擅自改写环境，只在错误卡里解释。返回目录或 null。
+ */
+export function getConfigDirEnvWarning(): string | null {
+    try {
+        const dir = process.env.CODEBUDDY_CONFIG_DIR || process.env.WORKBUDDY_CONFIG_DIR || '';
+        if (!dir) return null;
+        return /(?:^|[\\/])\.workbuddy(?:[\\/]|$)/i.test(dir) ? dir : null;
+    } catch {
+        return null;
+    }
+}
+
 export function resolveCodebuddyPath(customPath: string): string {
-    if (customPath) {
+    // 只填空白等价于留空：避免「一个空格」让自动探测完全失效
+    const custom = customPath.trim();
+    if (custom) {
         // 用户显式配置的路径优先；即使不存在也按原样返回，
         // 让 spawn 产出明确的 ENOENT 错误卡（而不是静默回退自动检测）。
-        return customPath;
+        // 打日志便于用户核对「当前到底在用哪个路径」。
+        console.log('[BB] using custom codebuddy path:', custom);
+        return custom;
     }
     if (process.env.CODEBUDDY_PATH && fs.existsSync(process.env.CODEBUDDY_PATH)) {
         return process.env.CODEBUDDY_PATH;
@@ -163,23 +232,38 @@ export function resolveCodebuddyPath(customPath: string): string {
     const appData = process.env.APPDATA || '';
     const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
     const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-    const candidates: string[] = [];
+    const isWin = process.platform === 'win32';
 
-    if (process.platform === 'win32') {
-        // Windows 上优先使用可直接执行的 .exe / .cmd，避免选中无扩展名的 npm shell shim
-        candidates.push(
+    // P1.1：官方 CLI 优先，WorkBuddy 内置 CLI 只作最后兜底
+    // （内置 lite 构建通常无法独立运行/登录；README 也明确建议用官方独立 CLI）。
+    const official: string[] = [];
+    const bundled: string[] = [];
+
+    if (isWin) {
+        // npm prefix=~/.codebuddy-cli（WorkBuddy / 用户自定义前缀；Windows 下 shim 在 prefix 根目录）
+        official.push(
+            path.join(home, '.codebuddy-cli', 'codebuddy.cmd'),
+            path.join(home, '.codebuddy-cli', 'codebuddy.exe'),
+            path.join(home, '.codebuddy-cli', 'bin', 'codebuddy.cmd'),
+        );
+        if (appData) {
+            // .exe/.cmd 可直接执行；无扩展名的 npm shell shim 排后
+            official.push(path.join(appData, 'npm', 'codebuddy.cmd'));
+            official.push(path.join(appData, 'npm', 'codebuddy'));
+        }
+        official.push(
+            path.join(programFiles, 'nodejs', 'codebuddy.cmd'),
+            path.join(programFiles, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
+            path.join(programFilesX86, 'nodejs', 'codebuddy.cmd'),
+            path.join(programFilesX86, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
+        );
+
+        bundled.push(
             path.join(localAppData, 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.exe'),
             path.join(localAppData, 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.cmd'),
             path.join(localAppData, 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy'),
         );
-        if (appData) {
-            candidates.push(path.join(appData, 'npm', 'codebuddy.cmd'));
-            candidates.push(path.join(appData, 'npm', 'codebuddy'));
-        }
-        candidates.push(
-            path.join(programFiles, 'nodejs', 'codebuddy.cmd'),
-            path.join(programFiles, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
-            path.join(programFilesX86, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
+        bundled.push(
             path.join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.exe'),
             path.join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.cmd'),
             path.join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy'),
@@ -190,47 +274,60 @@ export function resolveCodebuddyPath(customPath: string): string {
 
         // Scan common drive letters for WorkBuddy installation
         for (const drive of ['C:', 'D:', 'E:']) {
-            candidates.push(
+            bundled.push(
                 path.join(drive + '\\Program Files', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.exe'),
                 path.join(drive + '\\Program Files', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.cmd'),
                 path.join(drive + '\\Program Files', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy'),
             );
         }
     } else {
-        candidates.push(
+        official.push(
             path.join(home, '.local', 'bin', 'codebuddy'),
             path.join(home, '.npm-global', 'bin', 'codebuddy'),
             path.join(home, '.volta', 'bin', 'codebuddy'),
             path.join(home, 'bin', 'codebuddy'),
+            // WorkBuddy 在 macOS 上的独立 CLI 安装（npm prefix=~/.codebuddy-cli）：
+            // bin/ 下是 codebuddy / cbc 软链；该目录默认不在 GUI 应用继承的 PATH 里。
+            path.join(home, '.codebuddy-cli', 'bin', 'codebuddy'),
+            path.join(home, '.codebuddy-cli', 'bin', 'cbc'),
             '/usr/local/bin/codebuddy',
             '/opt/homebrew/bin/codebuddy',
         );
+        // WorkBuddy.app 内置 lite CLI：官方安装缺失时的显式兜底
+        bundled.push('/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy');
     }
 
     const nvmBin = process.env.NVM_BIN;
-    if (nvmBin) candidates.push(path.join(nvmBin, 'codebuddy'));
+    if (nvmBin) official.push(path.join(nvmBin, 'codebuddy'));
     const npmPrefix = process.env.npm_config_prefix;
-    if (npmPrefix) candidates.push(path.join(npmPrefix, 'bin', 'codebuddy'));
-
-    for (const p of candidates) {
-        if (fs.existsSync(p)) {
-            console.log('[BB] resolved codebuddy path:', p);
-            return p;
-        }
+    if (npmPrefix) {
+        official.push(path.join(npmPrefix, 'bin', 'codebuddy'));
+        if (isWin) official.push(path.join(npmPrefix, 'codebuddy.cmd'));
     }
 
-    // 搜索系统 PATH
+    // PATH 命中的官方 CLI 也排在 bundled 之前（GUI 应用通常不继承 shell PATH，但终端启动/CI 常有）
+    const pathHits: string[] = [];
     const envPath = process.env.PATH || '';
-    const pathSep = process.platform === 'win32' ? ';' : ':';
-    const exeNames = process.platform === 'win32' ? ['codebuddy.exe', 'codebuddy.cmd', 'codebuddy'] : ['codebuddy'];
+    const pathSep = isWin ? ';' : ':';
+    const exeNames = isWin ? ['codebuddy.exe', 'codebuddy.cmd', 'codebuddy'] : ['codebuddy'];
     for (const dir of envPath.split(pathSep)) {
         if (!dir) continue;
         for (const name of exeNames) {
             try {
                 const p = path.join(dir, name);
-                if (fs.existsSync(p)) return p;
+                if (fs.existsSync(p)) pathHits.push(p);
             } catch { /* ignore inaccessible path */ }
         }
+    }
+
+    for (const p of [...official, ...pathHits, ...bundled]) {
+        if (!p) continue;
+        try {
+            if (fs.existsSync(p)) {
+                console.log('[BB] resolved codebuddy path:', p, '| kind:', classifyCliPath(p));
+                return p;
+            }
+        } catch { /* ignore inaccessible path */ }
     }
 
     return 'codebuddy';
@@ -267,7 +364,9 @@ export function summarizeToolInput(input: unknown): string {
     }
     if (!isObject(input)) return '';
     const filePath = getString(input, 'file_path');
-    if (filePath) return path.basename(filePath);
+    // 同时按 / 与 \ 切分：Windows 抓包里是 C:\…\x.md，macOS 上 path.basename 不认 \，
+    // 会把整条绝对路径塞进工具卡（跨平台回归 / 单测在 mac 上失败）。
+    if (filePath) return filePath.split(/[\\/]/).pop() || filePath;
     const s = getString(input, 'command') || getString(input, 'query') || getString(input, 'pattern') || '';
     if (s) return truncateText(s);
     return truncateText(JSON.stringify(input));
@@ -330,6 +429,11 @@ export function parseStreamEvent(raw: unknown): StreamEvent | null {
     if (!isObject(event)) return null;
     return {
         type: getString(event, 'type') || '',
+        subtype: getString(event, 'subtype'),
+        isError: event.is_error === true,
+        errors: Array.isArray(event.errors)
+            ? event.errors.filter((e): e is string => typeof e === 'string' && e.length > 0)
+            : undefined,
         thinking: getString(event, 'thinking'),
         text: getString(event, 'text'),
         name: getString(event, 'name'),
@@ -356,6 +460,11 @@ export function parseStreamLine(line: string): StreamChunk | null {
                 if (block) {
                     const chunk = blockToChunk(block);
                     if (chunk) {
+                        // 登录过期时 CLI 2.172 会先把 "401 Unauthorized" 当正文吐出来（随后 result
+                        // 才带 is_error）。整条回复只有这句时直接转错误，避免闪一下正常回答。
+                        if (chunk.type === 'text' && isAuthFailureText(chunk.content)) {
+                            return { type: 'error', content: chunk.content.trim() };
+                        }
                         if (usage) chunk.usage = usage;
                         return chunk;
                     }
@@ -384,10 +493,27 @@ export function parseStreamLine(line: string): StreamChunk | null {
             };
         }
         if (event.type === 'result') {
+            // 失败轮次（实测登录过期）：`{"type":"result","subtype":"error_during_execution",
+            // "is_error":true,"errors":["401 Authentication required ..."]}`，进程退出码仍是 0。
+            // 以前一律当 done，错误被吞掉（只能等「无响应」），必须转成错误卡。
+            if (event.isError) {
+                const detail = (event.errors && event.errors[0])
+                    || event.result
+                    || event.error
+                    || 'CLI 返回失败（result.is_error = true）';
+                return { type: 'error', content: detail };
+            }
             return { type: 'done', content: event.result || '' };
         }
         if (event.type === 'error') {
             return { type: 'error', content: event.error || event.message || '未知错误' };
+        }
+
+        // system 事件也可能是错误（如 {"type":"system","subtype":"error","error":"Authentication required"}）。
+        // 以前一律当良性元数据静默，登录失效时只能等空闲超时，用户只看到「无响应」。
+        if (event.type === 'system' && event.subtype === 'error') {
+            const msg = event.error || event.message || event.content || '';
+            if (msg) return { type: 'error', content: msg };
         }
 
         // 已知良性元数据事件（抓包验证）：system/init、system/status、file-history-snapshot。
@@ -404,6 +530,12 @@ export function parseStreamLine(line: string): StreamChunk | null {
         }
         return null;
     } catch {
+        const text = line.trim();
+        // 非 JSON 行里出现登录失效报错（CLI 部分版本直接往 stdout 打纯文本）→ 必须当错误，
+        // 不能当正文：否则会被渲染成 assistant 回复，还会误触发「CLI 已就绪」收起引导条。
+        if (isAuthFailureMessage(text)) {
+            return { type: 'error', content: text };
+        }
         return { type: 'text', content: line };
     }
 }
@@ -458,8 +590,9 @@ export class BuddyBridgeAPI {
     private transportMode: 'print' | 'acp' = 'print';
     /** P1 ACP --permission-mode（新连接生效） */
     private acpPermissionMode = 'acceptEdits';
-    /** P1 ACP --model（新连接生效；'auto' 不传，跟随 CLI 默认） */
-    private acpModel = 'auto';
+    /** 默认模型（settings.defaultModel）：'auto' 不传 --model，跟随 CLI 默认；
+     * print（--print --model）与 ACP（进程级 --model）两条传输都生效。 */
+    private defaultModel = 'auto';
     /** P1 常驻 ACP 会话管理器（懒初始化；切回 print 即销毁） */
     private acp: AcpSessionManager | null = null;
     /**
@@ -475,12 +608,36 @@ export class BuddyBridgeAPI {
     }
 
     setCodebuddyPath(p: string): void {
-        this.scriptPath = resolveCodebuddyPath(p);
+        const next = resolveCodebuddyPath(p);
+        // ACP manager 创建时就把 scriptPath 捕获进 options：改路径必须销毁旧 manager，
+        // 否则继续用老路径连（实测「改了路径但还能正常回答」的原因之一）。
+        if (next !== this.scriptPath && this.acp) {
+            this.acp.dispose();
+            this.acp = null;
+        }
+        this.scriptPath = next;
     }
+
+    /** 当前实际使用的 CLI 路径（含自动探测结果）；供 UI 判断 official/bundled 并给出对应引导。 */
+    getCodebuddyPath(): string {
+        return this.scriptPath;
+    }
+
+    /**
+     * P1.4 ACP 权限请求兜底回调：CLI 请求审批时插件自动回 cancelled，这里把工具名交给 UI 提示。
+     * （完整审批卡在 P3；print 模式不经过此回调。）
+     */
+    onPermissionCancelled: ((toolName: string) => void) | null = null;
 
     /** 手动指定 Node.js 路径（设置项 nodePath）；留空则自动检测。 */
     setNodePath(p: string): void {
-        this.nodePath = p || '';
+        const next = p || '';
+        // 同 scriptPath：ACP 连接创建时捕获 nodePath，变更后需重建连接才会生效
+        if (next !== this.nodePath && this.acp) {
+            this.acp.dispose();
+            this.acp = null;
+        }
+        this.nodePath = next;
     }
 
     getNodePath(): string {
@@ -519,8 +676,8 @@ export class BuddyBridgeAPI {
 
     /** 设置 ACP 默认模型（新连接生效；已存活的连接保持旧模型）。'auto' 不传 --model。 */
     setAcpModel(model: string): void {
-        this.acpModel = model || 'auto';
-        this.acp?.setModel(this.acpModel);
+        this.defaultModel = model || 'auto';
+        this.acp?.setModel(this.defaultModel);
     }
 
     /** 销毁常驻 ACP 进程（Obsidian unload）。print 模式下为空操作。 */
@@ -546,8 +703,11 @@ export class BuddyBridgeAPI {
                     scriptPath: this.scriptPath,
                     nodePath: this.nodePath,
                     permissionMode: this.acpPermissionMode,
-                    model: this.acpModel,
+                    model: this.defaultModel,
                     timeoutMs: this.timeout,
+                    onPermissionCancelled: (toolName: string) => {
+                        this.onPermissionCancelled?.(toolName);
+                    },
                 });
             }
             // ACP 走 JSON-RPC（不经过 cmd），无换行截断问题：chat 发送前为绕 cmd 把 \n
@@ -580,14 +740,21 @@ export class BuddyBridgeAPI {
         }
 
         // --print --output-format stream-json: 结构化流式输出
-        let cliArgs = ['--print', '--output-format', 'stream-json', '--session-id', sessionId, text];
+        // 模型（v2.6.0→本版扩展）：`--model` 是 CLI 全局参数，print 同样支持（实测 2.172）。
+        // 以前只在 ACP 传，免费账号在 print 下只能跟随 CLI 默认模型（可能是付费模型）而必然失败。
+        const modelArgs = this.defaultModel && this.defaultModel !== 'auto'
+            ? ['--model', this.defaultModel]
+            : [];
+        let cliArgs = ['--print', '--output-format', 'stream-json', '--session-id', sessionId, ...modelArgs, text];
 
         // Node 18+ Windows 下 spawn .cmd/.bat 需要 shell: true
         if (needsWindowsShell(scriptPath)) {
             procOptions.shell = true;
-            // P0.2 shell 安全：进入 cmd.exe 的用户输入必须转义，防止 & | > < ^ " 被解释为命令
-            // 其余参数（--print 等）为插件常量，无需转义
-            cliArgs = [...cliArgs.slice(0, -1), escapeCmdArg(text)];
+            // P0.2 shell 安全：末位用户输入必须转义，防止 & | > < ^ " 被解释为命令；
+            // --model 的取值来自设置（导入/手改 data.json 可注入），同样转义。
+            const last = cliArgs.length - 1;
+            cliArgs = cliArgs.map((arg, i) =>
+                (i === last || cliArgs[i - 1] === '--model') ? escapeCmdArg(arg) : arg);
         }
 
         // 根据实际路径类型选择启动方式：
@@ -687,13 +854,17 @@ export class BuddyBridgeAPI {
                 clearTimeout(timer);
                 closed = true;
                 if (pendingResolve) {
-                    // P0.5 退出码与错误分类（三档场景）：
-                    // - 非零退出码 + stdout 有内容 → 正常收尾（stderr 仅记录日志）
+                    // P0.5 退出码与错误分类（四档场景）：
+                    // - stdout 有内容 → 正常收尾（stderr 仅记录日志）
+                    // - stdout 为空 + stderr 是登录失效 → 错误卡（CLI 长时间未使用后常以 0 退出，
+                    //   若按「正常结束」处理，聊天侧只会显示「无响应」，用户不知道要重新登录）
                     // - 非零退出码 + stdout 为空 → 致命错误卡
                     // - 零退出码（可能仅有良性 stderr 警告）→ 正常结束
                     let result: IteratorResult<StreamChunk>;
                     if (hasOutput) {
                         result = { value: { type: 'done', content: '' }, done: true };
+                    } else if (isAuthFailureMessage(errOut)) {
+                        result = { value: { type: 'error', content: errOut.trim() }, done: true };
                     } else if (code !== 0) {
                         const detail = errOut.trim()
                             || `进程异常退出（退出码 ${code}${signal ? `, 信号 ${signal}` : ''}），请检查 CodeBuddy CLI 是否正常运行`;

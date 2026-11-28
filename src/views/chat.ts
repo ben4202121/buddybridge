@@ -1,7 +1,7 @@
 import { ItemView, Notice, MarkdownRenderer, Component, setIcon, TFile } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { ConversationManager } from '../chat/manager';
-import { BuddyBridgeAPI, isStartupBanner, usagePercent, usageLevel, type UsageInfo } from '../api';
+import { BuddyBridgeAPI, isStartupBanner, usagePercent, usageLevel, classifyCliPath, getConfigDirEnvWarning, type UsageInfo } from '../api';
 import { getErrorMessage, DEFAULT_SETTINGS, type Conversation, ChatMessage, MessagePart, BuddyBridgeSettings } from '../types';
 import { buildPromptContext, buildDedupedPrompt, encodeLineSeparators, type PromptContextState, type AttachedFile } from '../context';
 import { buildSkillInjection } from '../skills';
@@ -10,8 +10,9 @@ import { t, tF } from '../i18n';
 import { getModelCatalog, modelDisplayName, type ModelInfo } from '../models';
 import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream } from '../chat/failure';
+import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
-import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth } from '../auth-assist';
+import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
 
 export const VIEW_TYPE_CHAT = "buddybridge-panel";
 
@@ -56,6 +57,17 @@ export class BuddyBridgeChatView extends ItemView {
     private attachBar!: HTMLElement;
     /** 档 1 无感初始化：未就绪引导条（被动触发，见 showInitBanner）。 */
     private initBanner!: HTMLElement;
+    /** 引导条模式：setup=未配置（安装/登录引导）；relogin=登录过期（只引导重新登录）。 */
+    private initBannerMode: 'setup' | 'relogin' = 'setup';
+    private initBannerTitle!: HTMLElement;
+    private initBannerDesc!: HTMLElement;
+    /** relogin 模式下内联展示的「启动 CLI」命令（复制按钮的等价文本，方便直接看到）。 */
+    private initBannerCommand!: HTMLElement;
+    /** relogin 横幅首次显示的本地时间：只找这之后写入的 `userId changed` 登录日志。 */
+    private loginBannerShownAt: number | null = null;
+    private initSetupBtn!: HTMLButtonElement;
+    private initReloginBtn!: HTMLButtonElement;
+    private initRetestBtn!: HTMLButtonElement;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     private initPollTimer: number | null = null;
     private commandDropdown!: HTMLElement | null;
@@ -172,6 +184,11 @@ export class BuddyBridgeChatView extends ItemView {
         // 导致输出串窗、队列永久卡死（"消息出现在所有窗口 / AI 无法响应"）。
         // 新窗口打开时：取消在途流 + 关闭其他聊天 leaf，只保留当前这一个。
         this.api.cancel();
+        // P1.4：ACP 权限请求（session/request_permission）由传输层自动回 cancelled 防卡死，
+        // 这里提示用户该操作被拒绝；交互式审批卡留到 P3。
+        this.api.onPermissionCancelled = (toolName: string) => {
+            new Notice(tF('notice.permissionDenied', { name: toolName }));
+        };
         const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT);
         for (const leaf of leaves) {
             if (leaf !== this.leaf) {
@@ -233,19 +250,34 @@ export class BuddyBridgeChatView extends ItemView {
         );
 
         // 档 1 无感初始化：未就绪引导条（默认隐藏，被动触发显示）
+        // 同一元素承载两种模式：setup（未配置）与 relogin（登录过期），文案/主按钮随模式切换。
         this.initBanner = container.createDiv({ cls: 'buddybridge-init-banner buddybridge-hidden' });
-        this.initBanner.createDiv({ cls: 'buddybridge-init-banner-title', text: t('init.bannerTitle') });
-        this.initBanner.createDiv({ cls: 'buddybridge-init-banner-desc', text: t('init.bannerDesc') });
+        this.initBannerTitle = this.initBanner.createDiv({ cls: 'buddybridge-init-banner-title', text: t('init.bannerTitle') });
+        this.initBannerDesc = this.initBanner.createDiv({ cls: 'buddybridge-init-banner-desc', text: t('init.bannerDesc') });
+        this.initBannerCommand = this.initBanner.createEl('code', {
+            cls: 'buddybridge-init-banner-command buddybridge-hidden',
+        });
         const initActions = this.initBanner.createDiv({ cls: 'buddybridge-init-banner-actions' });
 
-        const copyBtn = initActions.createEl('button', {
+        this.initSetupBtn = initActions.createEl('button', {
             text: t('init.copyBtn'),
             cls: 'mod-cta buddybridge-init-copy-btn',
         });
-        copyBtn.onclick = async (e: MouseEvent) => {
+        this.initSetupBtn.onclick = async (e: MouseEvent) => {
             e.preventDefault();
             e.stopPropagation();
             await this.copyInitPrompt();
+        };
+
+        // 登录过期模式的专用按钮（「复制重新登录命令」）：setup 模式下隐藏，避免与初始化提示词混淆
+        this.initReloginBtn = initActions.createEl('button', {
+            text: t('init.reloginCopyBtn'),
+            cls: 'mod-cta buddybridge-init-relogin-btn buddybridge-hidden',
+        });
+        this.initReloginBtn.onclick = async (e: MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            await this.copyLoginCommand();
         };
 
         const openBtn = initActions.createEl('button', {
@@ -258,11 +290,11 @@ export class BuddyBridgeChatView extends ItemView {
             void this.openWorkbuddy();
         };
 
-        const retestBtn = initActions.createEl('button', {
+        this.initRetestBtn = initActions.createEl('button', {
             text: t('init.retestBtn'),
             cls: 'buddybridge-init-retest-btn',
         });
-        retestBtn.onclick = async (e: MouseEvent) => {
+        this.initRetestBtn.onclick = async (e: MouseEvent) => {
             e.preventDefault();
             e.stopPropagation();
             await this.retestInit();
@@ -359,6 +391,7 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     async onClose() {
+        this.api.onPermissionCancelled = null;
         this.stopInitPolling();
         this.markdownComponent.unload();
     }
@@ -684,6 +717,25 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     private getErrorHint(errorMsg: string): string | null {
+        // 内置 lite CLI 优先处理：它通常无法独立运行/登录，重新登录也没用 → 引导安装官方 CLI
+        const cliKind = classifyCliPath(this.api.getCodebuddyPath());
+        if (cliKind === 'bundled' && (isAuthFailureMessage(errorMsg) || shouldShowInitBanner(errorMsg))) {
+            this.showInitBanner();
+            return t('error.hintBundledCli');
+        }
+        // 登录过期优先：CLI 登录失效时常只回 "Authentication required / 登录已失效"，或干脆无输出。
+        // 必须先判「重新登录」，否则会落进 shouldShowInitBanner 的「重新配置 CLI」引导（误导用户重装/重跑提示词）。
+        if (isAuthFailureMessage(errorMsg)) {
+            this.showReloginBanner();
+            // P1.3：若继承了 WorkBuddy 的配置目录环境变量，「未登录」很可能是假阴性，要单独解释
+            const pollutedDir = getConfigDirEnvWarning();
+            return pollutedDir
+                ? tF('error.hintEnvPolluted', { dir: pollutedDir })
+                : t('error.hintRelogin');
+        }
+        if (errorMsg.trim() === t('msg.noResponse').trim()) {
+            return t('error.hintNoOutput');
+        }
         // 档 1 无感初始化：未就绪类错误（未登录 / lite 构建缺变量 / .cmd shim 找不到 node）优先指向初始化引导
         if (shouldShowInitBanner(errorMsg)) {
             this.showInitBanner();
@@ -701,23 +753,67 @@ export class BuddyBridgeChatView extends ItemView {
         return null;
     }
 
-    /** 显示「无感初始化」引导条（幂等：以 DOM 的 hidden 类为唯一真源，不靠布尔状态，避免漂移后按钮失效）。 */
+    /** 显示「未配置 CLI」引导条（幂等：以 DOM 的 hidden 类为唯一真源，不靠布尔状态，避免漂移后按钮失效）。 */
     private showInitBanner(): void {
-        if (this.initBanner && !this.isInitBannerVisible) {
+        this.showBanner('setup');
+    }
+
+    /** 显示「登录已失效」引导条：文案与主按钮切到「重新登录」，不启动就绪轮询。 */
+    private showReloginBanner(): void {
+        this.showBanner('relogin');
+    }
+
+    private showBanner(mode: 'setup' | 'relogin'): void {
+        const wasVisible = this.isInitBannerVisible;
+        this.applyBannerMode(mode);
+        if (this.initBanner && !wasVisible) {
             this.initBanner.removeClass('buddybridge-hidden');
         }
-        // 引导条可见期间轮询「就绪」：用户在外部完成 CLI 安装/登录/授权后回到 Obsidian，
-        // 引导条应自动收起，无需手动点「重新检测」（无感初始化目标）。
+        if (mode === 'relogin') {
+            // 只在横幅「由隐藏变可见」时重置计时：重复报错不应把检测起点后移，
+            // 否则刚完成的登录会被误判成「发生在横幅出现之前」。
+            if (!wasVisible) this.loginBannerShownAt = Date.now();
+        } else {
+            this.loginBannerShownAt = null;
+        }
+        // 两种模式都轮询：setup 判「环境就绪」，relogin 判「新的登录成功日志」
         this.startInitPolling();
     }
 
-    /** 收起「无感初始化」引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
+    /** 切换引导条文案与主按钮（setup ↔ relogin）。 */
+    private applyBannerMode(mode: 'setup' | 'relogin'): void {
+        this.initBannerMode = mode;
+        const relogin = mode === 'relogin';
+        this.initBannerTitle?.setText(t(relogin ? 'init.reloginTitle' : 'init.bannerTitle'));
+        this.initBannerDesc?.setText(t(relogin ? 'init.reloginDesc' : 'init.bannerDesc'));
+        this.initRetestBtn?.setText(t(relogin ? 'init.reloginRetestBtn' : 'init.retestBtn'));
+        if (this.initBannerCommand) {
+            if (relogin) {
+                this.initBannerCommand.setText(this.buildLoginCommand());
+                this.initBannerCommand.removeClass('buddybridge-hidden');
+            } else {
+                this.initBannerCommand.addClass('buddybridge-hidden');
+            }
+        }
+        if (this.initSetupBtn) {
+            if (relogin) this.initSetupBtn.addClass('buddybridge-hidden');
+            else this.initSetupBtn.removeClass('buddybridge-hidden');
+        }
+        if (this.initReloginBtn) {
+            if (relogin) this.initReloginBtn.removeClass('buddybridge-hidden');
+            else this.initReloginBtn.addClass('buddybridge-hidden');
+        }
+    }
+
+    /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
     private hideInitBanner(): void {
         this.stopInitPolling();
         // 只以 DOM 状态为准：即使布尔/引用漂移，只要元素还在，就把它真正隐藏。
         if (this.initBanner && this.isInitBannerVisible) {
             this.initBanner.addClass('buddybridge-hidden');
         }
+        this.initBannerMode = 'setup';
+        this.loginBannerShownAt = null;
     }
 
     /** 引导条当前是否可见（以元素实际 hidden 类为准，不用成员变量，杜绝「按钮点了没反应」）。 */
@@ -725,12 +821,28 @@ export class BuddyBridgeChatView extends ItemView {
         return !!this.initBanner && !this.initBanner.hasClass('buddybridge-hidden');
     }
 
-    /** 启动「就绪自动收起」轮询：每 5s 轻量检测一次，就绪即收引导条并停表。只读文件、不 spawn。 */
+    /**
+     * 启动「自动收起」轮询：每 5s 轻量检测一次（只读文件、不 spawn）。
+     * - setup：环境是否就绪（登录痕迹 + Vault 授权）；
+     * - relogin：是否出现横幅显示之后的 `userId changed` 登录成功日志。
+     */
     private startInitPolling(): void {
         if (this.initPollTimer !== null) return; // 已在轮询
         this.initPollTimer = window.setInterval(async () => {
             if (!this.isInitBannerVisible) {
                 this.stopInitPolling();
+                return;
+            }
+            if (this.initBannerMode === 'relogin') {
+                const since = this.loginBannerShownAt;
+                if (since !== null && await hasLoginEventSince(since)) {
+                    this.stopInitPolling();
+                    // 已存活的 ACP 常驻进程仍持有旧登录态：销毁，让下一条消息用新凭据重连
+                    // （print 模式每条消息新起进程，无需处理）。
+                    this.api.disposeAcp();
+                    this.hideInitBanner();
+                    new Notice(t('init.reloginDetected'));
+                }
                 return;
             }
             if (await this.isInitReady()) {
@@ -749,26 +861,56 @@ export class BuddyBridgeChatView extends ItemView {
         }
     }
 
+    /** 复制文本到剪贴板（安全上下文用 Clipboard API，否则 textarea + execCommand fallback）。 */
+    private async copyToClipboard(text: string): Promise<void> {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        // 非安全上下文 fallback：textarea + execCommand（Obsidian 桌面大概率走这条据 Obsidian 规格）
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.addClass('buddybridge-clipboard-helper');
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!ok) throw new Error('execCommand copy failed');
+    }
+
     /** 复制内置初始化提示词到剪贴板（用户点按钮触发）。按平台取版：Windows=GUI 场景，macOS/Linux=系统 node。 */
     private async copyInitPrompt(): Promise<void> {
-        const promptText = getBuiltinInitPrompt();
         try {
-            if (navigator.clipboard && window.isSecureContext) {
-                await navigator.clipboard.writeText(promptText);
-            } else {
-                // 非安全上下文 fallback：textarea + execCommand（Obsidian 桌面大概率走这条据 Obsidian 规格）
-                const ta = document.createElement('textarea');
-                ta.value = promptText;
-                ta.addClass('buddybridge-clipboard-helper');
-                document.body.appendChild(ta);
-                ta.select();
-                const ok = document.execCommand('copy');
-                document.body.removeChild(ta);
-                if (!ok) throw new Error('execCommand copy failed');
-            }
+            await this.copyToClipboard(getBuiltinInitPrompt());
             new Notice(t('init.copied'));
         } catch (e) {
             console.error('[BB] 复制初始化提示词失败:', e);
+            new Notice(t('init.copyFail'));
+        }
+    }
+
+    /**
+     * 生成「启动 CLI 以重新登录」命令。
+     * ⚠️ CLI 2.187 实测：`codebuddy /login` 会把 `/login` 当普通提问发给模型，不会触发登录；
+     * `/login` 是 CLI **界面内**的斜杠命令。所以这里只复制「启动命令」，由用户在界面里输入 /login。
+     * 独立终端很关键：WorkBuddy 内置终端会注入 CODEBUDDY_CONFIG_DIR，导致登录写到错误目录。
+     */
+    private buildLoginCommand(): string {
+        const settings = this.pluginSettings;
+        const cli = settings?.codebuddyPath?.trim() || '';
+        if (!cli) return 'codebuddy';
+        if (/\.(cmd|exe|bat)$/i.test(cli)) return `"${cli}"`;
+        const node = settings?.nodePath?.trim() || 'node';
+        return `"${node}" "${cli}"`;
+    }
+
+    private async copyLoginCommand(): Promise<void> {
+        const cmd = this.buildLoginCommand();
+        try {
+            await this.copyToClipboard(cmd);
+            new Notice(tF('init.reloginCopied', { cmd }));
+        } catch (e) {
+            console.error('[BB] 复制登录命令失败:', e);
             new Notice(t('init.copyFail'));
         }
     }
@@ -842,6 +984,20 @@ export class BuddyBridgeChatView extends ItemView {
      * 避免「检测通过但一输入就报错」的误导。
      */
     private async retestInit(): Promise<void> {
+        if (this.initBannerMode === 'relogin') {
+            // 登录失效后 ~/.codebuddy 的登录痕迹仍在，isInitReady() 会误报「已就绪」；
+            // 真实信号是 CLI 登录成功后写入日志的 `userId changed`（只读日志，不读 token）。
+            const since = this.loginBannerShownAt ?? Date.now();
+            if (await hasLoginEventSince(since)) {
+                // 旧 ACP 进程的凭据不会自动刷新：销毁后下一条消息重连
+                this.api.disposeAcp();
+                this.hideInitBanner();
+                new Notice(t('init.reloginDetected'));
+            } else {
+                new Notice(t('init.reloginNotFound'));
+            }
+            return;
+        }
         if (await this.isInitReady()) {
             this.hideInitBanner();
             new Notice(t('init.retestOk'));
@@ -1298,8 +1454,14 @@ export class BuddyBridgeChatView extends ItemView {
                 const hasContent = Boolean(textContent || thinkingContent || parts.length > 0);
                 const stopped = this.stopRequests.has(convId);
                 if (!hasContent) {
-                    // 正文只存文本；思考/工具调用已通过 parts 持久化（流式结束后由 parts 重建可折叠块）
-                    this.manager.updateMessage(convId, aiMsg.id, stopped ? t('msg.stopped') : t('msg.noResponse'));
+                    // 正文只存文本；思考/工具调用已通过 parts 持久化（流式结束后由 parts 重建可折叠块）。
+                    // 零输出不是正常回复：写成错误卡（带重试）而不是一句纯文本「无响应」——
+                    // 登录过期时 CLI 常「有退出码但无内容」或直接挂起，用户需要知道该重新登录。
+                    this.manager.updateMessage(
+                        convId,
+                        aiMsg.id,
+                        stopped ? t('msg.stopped') : `${t('msg.errorPrefix')}${t('msg.noResponse')}`
+                    );
                 } else if (stopped && textContent) {
                     this.manager.updateMessage(convId, aiMsg.id, textContent + '\n\n' + t('msg.stopped'));
                 } else if (isGatewayEmptyStream(textContent, thinkingContent.length, parts.length)) {
@@ -1312,6 +1474,11 @@ export class BuddyBridgeChatView extends ItemView {
                     this.manager.setSessionId(convId, this.api.generateId());
                     this.preserveRecentContext(convId);
                     new Notice(t('notice.gatewayEmpty'));
+                } else if (parts.length === 0 && !thinkingContent && isAuthFailureText(textContent)) {
+                    // 兜底：CLI 把登录失败当正文吐出（实测 "401 Unauthorized"），而该版本没带
+                    // result.is_error 时，不能留成正常回答 → 转错误卡（hint 会引导重新登录）。
+                    this.manager.updateMessage(convId, aiMsg.id, `${t('msg.errorPrefix')}${textContent.trim()}`);
+                    this.manager.updateMessageParts(convId, aiMsg.id, undefined, true);
                 } else {
                     this.manager.updateMessage(convId, aiMsg.id, textContent);
                 }

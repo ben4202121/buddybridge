@@ -262,6 +262,11 @@ var AcpConnection = class {
     if (!isObject(msg))
       return;
     const hasId = typeof msg.id === "number" || typeof msg.id === "string";
+    const method = getString(msg, "method");
+    if (hasId && method) {
+      this.handleServerRequest(msg.id, method, msg.params);
+      return;
+    }
     if (hasId) {
       const id = msg.id;
       const pending = this.pending.get(Number(id));
@@ -277,11 +282,33 @@ var AcpConnection = class {
       }
       return;
     }
-    const method = msg.method;
     if (method === "session/update") {
       const params = isObject(msg.params) ? msg.params : null;
       this.options.onSessionUpdate(params ? params.update : void 0);
     }
+  }
+  /**
+   * 应答服务端发起的请求（P1 最小闭环）：
+   * - session/request_permission → 立即 cancelled（不阻塞 CLI，P3 换成真实审批）；
+   * - 其他未知方法 → JSON-RPC -32601，避免对端悬挂等待。
+   */
+  handleServerRequest(id, method, params) {
+    var _a, _b;
+    if (method === "session/request_permission") {
+      const toolName = extractPermissionToolName(params);
+      this.writeMessage({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
+      (_b = (_a = this.options).onPermissionRequest) == null ? void 0 : _b.call(_a, toolName);
+      return;
+    }
+    this.writeMessage({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` }
+    });
+  }
+  writeMessage(message) {
+    var _a, _b;
+    (_b = (_a = this.proc) == null ? void 0 : _a.stdin) == null ? void 0 : _b.write(JSON.stringify(message) + "\n");
   }
   /** 发请求并等待结果。返回 result；超时/出错 reject。 */
   request(method, params, timeoutMs) {
@@ -401,6 +428,16 @@ function extractErrorDetail(error) {
   }
   return typeof error === "string" ? error : "ACP \u8BF7\u6C42\u5931\u8D25";
 }
+function extractPermissionToolName(params) {
+  if (!isObject(params))
+    return "tool";
+  const toolCall = isObject(params.toolCall) ? params.toolCall : null;
+  if (!toolCall)
+    return "tool";
+  const meta = isObject(toolCall._meta) ? toolCall._meta : null;
+  const toolName = meta ? getString(meta, "codebuddy.ai/toolName") : void 0;
+  return toolName || getString(toolCall, "title") || "tool";
+}
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -440,6 +477,29 @@ function extractUsage(update) {
   const byCat = isObject(meta["codebuddy.ai/usageByCategory"]) ? meta["codebuddy.ai/usageByCategory"] : null;
   const outputTokens = byCat !== null && typeof byCat.outputTokens === "number" ? byCat.outputTokens : 0;
   return { inputTokens: used, outputTokens };
+}
+function parsePromptFailure(result) {
+  if (!isObject(result))
+    return null;
+  const meta = isObject(result._meta) ? result._meta : null;
+  const raw = getString(meta != null ? meta : {}, "codebuddy.ai/errorMessage");
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isObject(parsed)) {
+        const data = isObject(parsed.data) ? parsed.data : null;
+        const detail = getString(data != null ? data : {}, "details") || getString(parsed, "message");
+        if (detail)
+          return detail;
+      }
+    } catch (e) {
+    }
+    return raw;
+  }
+  if (getString(result, "stopReason") === "refusal") {
+    return "\u6A21\u578B\u62D2\u7EDD\u4E86\u672C\u6B21\u8BF7\u6C42\uFF08\u53EF\u80FD\u662F\u767B\u5F55\u5931\u6548\u3001\u6A21\u578B\u4E0D\u53EF\u7528\u6216\u5185\u5BB9\u53D7\u9650\uFF09";
+  }
+  return null;
 }
 function mapAcpEvent(update) {
   if (!isObject(update))
@@ -512,6 +572,8 @@ var AcpSessionManager = class {
     let pendingResolve = null;
     const chunkQueue = [];
     let terminal = null;
+    let finished = false;
+    let doneEmitted = false;
     const seenToolIds = /* @__PURE__ */ new Set();
     const handle = await this.ensureHandle(sessionId, vaultPath);
     await this.ensureLive(handle);
@@ -541,12 +603,12 @@ var AcpSessionManager = class {
     let timer = null;
     const armIdleTimer = () => {
       var _a2;
-      if (terminal)
+      if (terminal || finished)
         return;
       if (timer)
         clearTimeout(timer);
       timer = setTimeout(() => {
-        if (terminal)
+        if (terminal || finished)
           return;
         if (handle.conn && acpUuid)
           handle.conn.notify("session/cancel", { sessionId: acpUuid });
@@ -566,6 +628,8 @@ var AcpSessionManager = class {
     const enqueue = (chunk) => {
       if (cancelled || terminal)
         return;
+      if (chunk.type === "done")
+        doneEmitted = true;
       armIdleTimer();
       if (pendingResolve) {
         pendingResolve({ value: chunk, done: false });
@@ -604,22 +668,32 @@ var AcpSessionManager = class {
         sessionId: acpUuid,
         prompt: [{ type: "text", text }]
       });
-      p.then(() => {
-        const done = {
+      p.then((res) => {
+        const failure = parsePromptFailure(res);
+        const final = failure ? { type: "error", content: failure } : {
           type: "done",
           content: "",
           ...isNewSession && acpUuid ? { acpSessionId: acpUuid } : {}
         };
+        finished = true;
+        if (final.type === "done" && doneEmitted) {
+          if (pendingResolve) {
+            pendingResolve({ value: void 0, done: true });
+            pendingResolve = null;
+          }
+          return;
+        }
         if (pendingResolve) {
-          pendingResolve({ value: done, done: true });
+          pendingResolve({ value: final, done: false });
           pendingResolve = null;
         } else {
-          terminal = done;
+          terminal = final;
         }
       }).catch((e) => {
         const errChunk = { type: "error", content: getErrorMessage(e) };
+        finished = true;
         if (pendingResolve) {
-          pendingResolve({ value: errChunk, done: true });
+          pendingResolve({ value: errChunk, done: false });
           pendingResolve = null;
         } else {
           terminal = errChunk;
@@ -636,8 +710,11 @@ var AcpSessionManager = class {
         }
         if (terminal) {
           clearTimeout(timer);
-          if (terminal.type === "error")
-            yield terminal;
+          yield terminal;
+          break;
+        }
+        if (finished) {
+          clearTimeout(timer);
           break;
         }
         const next = await new Promise((r) => {
@@ -770,6 +847,10 @@ var AcpSessionManager = class {
       onExit: () => {
         if (handle.conn === conn)
           handle.conn = null;
+      },
+      onPermissionRequest: (toolName) => {
+        var _a, _b;
+        (_b = (_a = this.options).onPermissionCancelled) == null ? void 0 : _b.call(_a, toolName);
       }
     });
     return conn;
@@ -789,6 +870,41 @@ var AcpSessionManager = class {
 };
 function isToolCallUpdate(update) {
   return isObject(update) && update.sessionUpdate === "tool_call";
+}
+
+// src/chat/auth.ts
+var AUTH_FAILURE_PATTERNS = [
+  // 英文 CLI（init-prompt 的已知陷阱里实测会报这句）
+  /authentication\s*required/i,
+  /authenticationrequired/i,
+  /authentication\s+failed/i,
+  /please\s+(?:use|run)\s+\/?login/i,
+  /\bnot\s+(?:logged|signed)\s+in\b/i,
+  /\blogin\s+(?:required|expired|has\s+expired|timed?\s*out)\b/i,
+  /\bunauthori[sz]ed\b/i,
+  // CLI 2.172 实测的内部错误码/类名（headless 包内字符串）
+  /\btokenexpirederror\b/i,
+  /\bjwt\s+expired\b/i,
+  /\bauth_expired\b/i,
+  // 401 只在 HTTP/状态码语境里算（避免「第 401 行报错」这类正文误判）
+  /(?:http|status|code|错误|状态码)\D{0,4}401\b/i,
+  /\b(?:access\s+)?token\s+(?:has\s+)?expired\b/i,
+  /\brefresh\s+token\s+(?:is\s+)?(?:expired|invalid|missing|failed)\b/i,
+  /\binvalid\s+(?:api[\s_-]?key|access[\s_-]?token|credentials|token)\b/i,
+  // 中文 CLI / 中文 Windows 提示
+  /(?:登录|登陆)(?:状态)?(?:已)?(?:失效|过期|超时)/,
+  /(?:未登录|请重新登录|需要重新登录|重新登录|认证失败|鉴权失败)/,
+  /(?:凭证|凭据)(?:已)?(?:过期|失效)/
+];
+function isAuthFailureMessage(text) {
+  if (!text)
+    return false;
+  return AUTH_FAILURE_PATTERNS.some((p) => p.test(text));
+}
+function isAuthFailureText(text) {
+  if (!text)
+    return false;
+  return /^401\s+unauthorized\.?$/i.test(text.trim());
 }
 
 // src/api.ts
@@ -856,15 +972,23 @@ function findNodeExecutable() {
     nodeDirs.push(
       path.join(home, ".local", "bin"),
       path.join(home, ".npm-global", "bin"),
-      path.join(home, ".volta", "bin"),
-      path.join(home, "bin", "codebuddy"),
-      "/usr/local/bin/codebuddy",
-      "/opt/homebrew/bin/codebuddy"
+      path.join(home, ".volta", "bin")
     );
     const nvmBin = process.env.NVM_BIN;
     if (nvmBin) {
       nodeDirs.push(nvmBin);
     }
+    if (home) {
+      const wbNodeVersionsDir = path.join(home, ".workbuddy", "binaries", "node", "versions");
+      try {
+        const versions = fs.readdirSync(wbNodeVersionsDir);
+        for (const v of versions) {
+          nodeDirs.push(path.join(wbNodeVersionsDir, v, "bin"));
+        }
+      } catch (e) {
+      }
+    }
+    nodeDirs.push("/usr/local/bin", "/opt/homebrew/bin");
   }
   for (const dir of nodeDirs) {
     if (!dir)
@@ -881,9 +1005,34 @@ function findNodeExecutable() {
   console.log("[BB] WARNING: node not found in any search path, falling back to 'node'");
   return "node";
 }
+function classifyCliPath(cliPath) {
+  if (!cliPath || cliPath === "codebuddy")
+    return "unknown";
+  const p = cliPath.replace(/\\/g, "/").toLowerCase();
+  if (p.includes("workbuddy") && p.includes("app.asar.unpacked/cli/"))
+    return "bundled";
+  if (p.includes("app.asar.unpacked/cli/bin/"))
+    return "bundled";
+  if (p.includes("/.codebuddy-cli/") || p.includes("/.npm-global/") || p.includes("/appdata/roaming/npm/") || p.includes("/appdata/local/programs/nodejs/") || p.includes("/program files/nodejs/") || p.includes("/program files (x86)/nodejs/") || p.includes("/.local/bin/") || p.includes("/.volta/") || p.includes("/usr/local/bin/") || p.includes("/opt/homebrew/bin/")) {
+    return "official";
+  }
+  return "unknown";
+}
+function getConfigDirEnvWarning() {
+  try {
+    const dir = process.env.CODEBUDDY_CONFIG_DIR || process.env.WORKBUDDY_CONFIG_DIR || "";
+    if (!dir)
+      return null;
+    return /(?:^|[\\/])\.workbuddy(?:[\\/]|$)/i.test(dir) ? dir : null;
+  } catch (e) {
+    return null;
+  }
+}
 function resolveCodebuddyPath(customPath) {
-  if (customPath) {
-    return customPath;
+  const custom = customPath.trim();
+  if (custom) {
+    console.log("[BB] using custom codebuddy path:", custom);
+    return custom;
   }
   if (process.env.CODEBUDDY_PATH && fs.existsSync(process.env.CODEBUDDY_PATH)) {
     return process.env.CODEBUDDY_PATH;
@@ -893,21 +1042,31 @@ function resolveCodebuddyPath(customPath) {
   const appData = process.env.APPDATA || "";
   const programFiles = process.env.ProgramFiles || "C:\\Program Files";
   const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
-  const candidates = [];
-  if (process.platform === "win32") {
-    candidates.push(
+  const isWin = process.platform === "win32";
+  const official = [];
+  const bundled = [];
+  if (isWin) {
+    official.push(
+      path.join(home, ".codebuddy-cli", "codebuddy.cmd"),
+      path.join(home, ".codebuddy-cli", "codebuddy.exe"),
+      path.join(home, ".codebuddy-cli", "bin", "codebuddy.cmd")
+    );
+    if (appData) {
+      official.push(path.join(appData, "npm", "codebuddy.cmd"));
+      official.push(path.join(appData, "npm", "codebuddy"));
+    }
+    official.push(
+      path.join(programFiles, "nodejs", "codebuddy.cmd"),
+      path.join(programFiles, "nodejs", "node_modules", ".bin", "codebuddy.cmd"),
+      path.join(programFilesX86, "nodejs", "codebuddy.cmd"),
+      path.join(programFilesX86, "nodejs", "node_modules", ".bin", "codebuddy.cmd")
+    );
+    bundled.push(
       path.join(localAppData, "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.exe"),
       path.join(localAppData, "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.cmd"),
       path.join(localAppData, "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
     );
-    if (appData) {
-      candidates.push(path.join(appData, "npm", "codebuddy.cmd"));
-      candidates.push(path.join(appData, "npm", "codebuddy"));
-    }
-    candidates.push(
-      path.join(programFiles, "nodejs", "codebuddy.cmd"),
-      path.join(programFiles, "nodejs", "node_modules", ".bin", "codebuddy.cmd"),
-      path.join(programFilesX86, "nodejs", "node_modules", ".bin", "codebuddy.cmd"),
+    bundled.push(
       path.join(programFiles, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.exe"),
       path.join(programFiles, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.cmd"),
       path.join(programFiles, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy"),
@@ -916,37 +1075,40 @@ function resolveCodebuddyPath(customPath) {
       path.join(programFilesX86, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
     );
     for (const drive of ["C:", "D:", "E:"]) {
-      candidates.push(
+      bundled.push(
         path.join(drive + "\\Program Files", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.exe"),
         path.join(drive + "\\Program Files", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.cmd"),
         path.join(drive + "\\Program Files", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
       );
     }
   } else {
-    candidates.push(
+    official.push(
       path.join(home, ".local", "bin", "codebuddy"),
       path.join(home, ".npm-global", "bin", "codebuddy"),
       path.join(home, ".volta", "bin", "codebuddy"),
       path.join(home, "bin", "codebuddy"),
+      // WorkBuddy 在 macOS 上的独立 CLI 安装（npm prefix=~/.codebuddy-cli）：
+      // bin/ 下是 codebuddy / cbc 软链；该目录默认不在 GUI 应用继承的 PATH 里。
+      path.join(home, ".codebuddy-cli", "bin", "codebuddy"),
+      path.join(home, ".codebuddy-cli", "bin", "cbc"),
       "/usr/local/bin/codebuddy",
       "/opt/homebrew/bin/codebuddy"
     );
+    bundled.push("/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy");
   }
   const nvmBin = process.env.NVM_BIN;
   if (nvmBin)
-    candidates.push(path.join(nvmBin, "codebuddy"));
+    official.push(path.join(nvmBin, "codebuddy"));
   const npmPrefix = process.env.npm_config_prefix;
-  if (npmPrefix)
-    candidates.push(path.join(npmPrefix, "bin", "codebuddy"));
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      console.log("[BB] resolved codebuddy path:", p);
-      return p;
-    }
+  if (npmPrefix) {
+    official.push(path.join(npmPrefix, "bin", "codebuddy"));
+    if (isWin)
+      official.push(path.join(npmPrefix, "codebuddy.cmd"));
   }
+  const pathHits = [];
   const envPath = process.env.PATH || "";
-  const pathSep = process.platform === "win32" ? ";" : ":";
-  const exeNames = process.platform === "win32" ? ["codebuddy.exe", "codebuddy.cmd", "codebuddy"] : ["codebuddy"];
+  const pathSep = isWin ? ";" : ":";
+  const exeNames = isWin ? ["codebuddy.exe", "codebuddy.cmd", "codebuddy"] : ["codebuddy"];
   for (const dir of envPath.split(pathSep)) {
     if (!dir)
       continue;
@@ -954,9 +1116,20 @@ function resolveCodebuddyPath(customPath) {
       try {
         const p = path.join(dir, name);
         if (fs.existsSync(p))
-          return p;
+          pathHits.push(p);
       } catch (e) {
       }
+    }
+  }
+  for (const p of [...official, ...pathHits, ...bundled]) {
+    if (!p)
+      continue;
+    try {
+      if (fs.existsSync(p)) {
+        console.log("[BB] resolved codebuddy path:", p, "| kind:", classifyCliPath(p));
+        return p;
+      }
+    } catch (e) {
     }
   }
   return "codebuddy";
@@ -987,7 +1160,7 @@ function summarizeToolInput(input) {
     return "";
   const filePath = getString(input, "file_path");
   if (filePath)
-    return path.basename(filePath);
+    return filePath.split(/[\\/]/).pop() || filePath;
   const s = getString(input, "command") || getString(input, "query") || getString(input, "pattern") || "";
   if (s)
     return truncateText(s);
@@ -1040,6 +1213,9 @@ function parseStreamEvent(raw) {
     return null;
   return {
     type: getString(event, "type") || "",
+    subtype: getString(event, "subtype"),
+    isError: event.is_error === true,
+    errors: Array.isArray(event.errors) ? event.errors.filter((e) => typeof e === "string" && e.length > 0) : void 0,
     thinking: getString(event, "thinking"),
     text: getString(event, "text"),
     name: getString(event, "name"),
@@ -1064,6 +1240,9 @@ function parseStreamLine(line) {
         if (block) {
           const chunk = blockToChunk(block);
           if (chunk) {
+            if (chunk.type === "text" && isAuthFailureText(chunk.content)) {
+              return { type: "error", content: chunk.content.trim() };
+            }
             if (usage)
               chunk.usage = usage;
             return chunk;
@@ -1091,10 +1270,19 @@ function parseStreamLine(line) {
       };
     }
     if (event.type === "result") {
+      if (event.isError) {
+        const detail = event.errors && event.errors[0] || event.result || event.error || "CLI \u8FD4\u56DE\u5931\u8D25\uFF08result.is_error = true\uFF09";
+        return { type: "error", content: detail };
+      }
       return { type: "done", content: event.result || "" };
     }
     if (event.type === "error") {
       return { type: "error", content: event.error || event.message || "\u672A\u77E5\u9519\u8BEF" };
+    }
+    if (event.type === "system" && event.subtype === "error") {
+      const msg = event.error || event.message || event.content || "";
+      if (msg)
+        return { type: "error", content: msg };
     }
     if (event.type === "system" || event.type === "file-history-snapshot" || event.type === "file-history-change") {
       return null;
@@ -1106,6 +1294,10 @@ function parseStreamLine(line) {
     }
     return null;
   } catch (e) {
+    const text = line.trim();
+    if (isAuthFailureMessage(text)) {
+      return { type: "error", content: text };
+    }
     return { type: "text", content: line };
   }
 }
@@ -1134,8 +1326,9 @@ var BuddyBridgeAPI = class {
     this.transportMode = "print";
     /** P1 ACP --permission-mode（新连接生效） */
     this.acpPermissionMode = "acceptEdits";
-    /** P1 ACP --model（新连接生效；'auto' 不传，跟随 CLI 默认） */
-    this.acpModel = "auto";
+    /** 默认模型（settings.defaultModel）：'auto' 不传 --model，跟随 CLI 默认；
+     * print（--print --model）与 ACP（进程级 --model）两条传输都生效。 */
+    this.defaultModel = "auto";
     /** P1 常驻 ACP 会话管理器（懒初始化；切回 print 即销毁） */
     this.acp = null;
     /**
@@ -1144,15 +1337,34 @@ var BuddyBridgeAPI = class {
      * 取消按会话定向（cancel(sessionId)），不互相踩踏。
      */
     this.activeStreams = /* @__PURE__ */ new Map();
+    /**
+     * P1.4 ACP 权限请求兜底回调：CLI 请求审批时插件自动回 cancelled，这里把工具名交给 UI 提示。
+     * （完整审批卡在 P3；print 模式不经过此回调。）
+     */
+    this.onPermissionCancelled = null;
     this.timeout = timeout;
     this.scriptPath = resolveCodebuddyPath("");
   }
   setCodebuddyPath(p) {
-    this.scriptPath = resolveCodebuddyPath(p);
+    const next = resolveCodebuddyPath(p);
+    if (next !== this.scriptPath && this.acp) {
+      this.acp.dispose();
+      this.acp = null;
+    }
+    this.scriptPath = next;
+  }
+  /** 当前实际使用的 CLI 路径（含自动探测结果）；供 UI 判断 official/bundled 并给出对应引导。 */
+  getCodebuddyPath() {
+    return this.scriptPath;
   }
   /** 手动指定 Node.js 路径（设置项 nodePath）；留空则自动检测。 */
   setNodePath(p) {
-    this.nodePath = p || "";
+    const next = p || "";
+    if (next !== this.nodePath && this.acp) {
+      this.acp.dispose();
+      this.acp = null;
+    }
+    this.nodePath = next;
   }
   getNodePath() {
     return this.nodePath;
@@ -1186,8 +1398,8 @@ var BuddyBridgeAPI = class {
   /** 设置 ACP 默认模型（新连接生效；已存活的连接保持旧模型）。'auto' 不传 --model。 */
   setAcpModel(model) {
     var _a;
-    this.acpModel = model || "auto";
-    (_a = this.acp) == null ? void 0 : _a.setModel(this.acpModel);
+    this.defaultModel = model || "auto";
+    (_a = this.acp) == null ? void 0 : _a.setModel(this.defaultModel);
   }
   /** 销毁常驻 ACP 进程（Obsidian unload）。print 模式下为空操作。 */
   disposeAcp() {
@@ -1210,8 +1422,12 @@ var BuddyBridgeAPI = class {
           scriptPath: this.scriptPath,
           nodePath: this.nodePath,
           permissionMode: this.acpPermissionMode,
-          model: this.acpModel,
-          timeoutMs: this.timeout
+          model: this.defaultModel,
+          timeoutMs: this.timeout,
+          onPermissionCancelled: (toolName) => {
+            var _a2;
+            (_a2 = this.onPermissionCancelled) == null ? void 0 : _a2.call(this, toolName);
+          }
         });
       }
       const acpText = text.split(String.fromCharCode(8232)).join("\n");
@@ -1240,10 +1456,12 @@ var BuddyBridgeAPI = class {
     if (vaultPath) {
       procOptions.cwd = vaultPath;
     }
-    let cliArgs = ["--print", "--output-format", "stream-json", "--session-id", sessionId, text];
+    const modelArgs = this.defaultModel && this.defaultModel !== "auto" ? ["--model", this.defaultModel] : [];
+    let cliArgs = ["--print", "--output-format", "stream-json", "--session-id", sessionId, ...modelArgs, text];
     if (needsWindowsShell(scriptPath)) {
       procOptions.shell = true;
-      cliArgs = [...cliArgs.slice(0, -1), escapeCmdArg(text)];
+      const last = cliArgs.length - 1;
+      cliArgs = cliArgs.map((arg, i) => i === last || cliArgs[i - 1] === "--model" ? escapeCmdArg(arg) : arg);
     }
     let proc;
     if (isWindowsWrapper(scriptPath) || isBareFallback(scriptPath)) {
@@ -1332,6 +1550,8 @@ var BuddyBridgeAPI = class {
           let result;
           if (hasOutput) {
             result = { value: { type: "done", content: "" }, done: true };
+          } else if (isAuthFailureMessage(errOut)) {
+            result = { value: { type: "error", content: errOut.trim() }, done: true };
           } else if (code !== 0) {
             const detail = errOut.trim() || `\u8FDB\u7A0B\u5F02\u5E38\u9000\u51FA\uFF08\u9000\u51FA\u7801 ${code}${signal ? `, \u4FE1\u53F7 ${signal}` : ""}\uFF09\uFF0C\u8BF7\u68C0\u67E5 CodeBuddy CLI \u662F\u5426\u6B63\u5E38\u8FD0\u884C`;
             result = { value: { type: "error", content: detail }, done: true };
@@ -1752,11 +1972,15 @@ var ZH = {
   "error.retryAria": "\u91CD\u8BD5\u4E0A\u6B21\u53D1\u9001",
   "error.hintPath": "\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u6B63\u786E\u7684 CodeBuddy \u8DEF\u5F84\uFF0C\u6216\u786E\u8BA4\u5DF2\u5B89\u88C5 WorkBuddy \u684C\u9762\u7248\u3002",
   "error.hintNode": "\u8BF7\u786E\u8BA4 Node.js \u5DF2\u6B63\u786E\u5B89\u88C5\uFF0C\u6216\u8FD0\u884C\u73AF\u5883\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u3002",
-  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002",
+  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy\uFF0C\u767B\u5F55\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u5728\u754C\u9762\u5185\u8F93\u5165 /login \u56DE\u8F66\u91CD\u65B0\u767B\u5F55\u540E\u91CD\u8BD5\u3002",
+  "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u5728\u754C\u9762\u5185\u8F93\u5165 /login \u56DE\u8F66\u91CD\u65B0\u767B\u5F55\uFF0C\u5B8C\u6210\u540E\u91CD\u8BD5\u3002",
+  "error.hintBundledCli": "\u5F53\u524D\u4F7F\u7528\u7684\u662F WorkBuddy \u5185\u7F6E CLI\uFF0C\u5B83\u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C\u6216\u767B\u5F55\u3002\u8BF7\u5B89\u88C5\u5B98\u65B9\u72EC\u7ACB CLI\uFF1Anpm install -g @tencent-ai/codebuddy-code\uFF0C\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8\u5B83\u5E76\u8F93\u5165 /login \u767B\u5F55\uFF0C\u518D\u628A\u5B83\u7684\u5B8C\u6574\u8DEF\u5F84\u586B\u5230\u8BBE\u7F6E\u91CC\u3002",
+  "error.hintEnvPolluted": "\u5F53\u524D\u8FDB\u7A0B\u7EE7\u627F\u4E86 WorkBuddy \u7684\u914D\u7F6E\u76EE\u5F55\u73AF\u5883\u53D8\u91CF\uFF08{dir}\uFF09\uFF0CCLI \u4F1A\u53BB\u9519\u8BEF\u76EE\u5F55\u8BFB\u53D6\u767B\u5F55\u6001\u2014\u2014\u8FD9\u91CC\u62A5\u300C\u672A\u767B\u5F55\u300D\u591A\u534A\u662F\u5047\u8B66\u62A5\u3002\u8BF7\u4ECE\u7CFB\u7EDF\u76F4\u63A5\u542F\u52A8 Obsidian\uFF08\u6216\u79FB\u9664\u8BE5\u73AF\u5883\u53D8\u91CF\uFF09\u540E\u91CD\u8BD5\uFF1B\u82E5\u767B\u5F55\u786E\u5B9E\u8FC7\u671F\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
+  "error.hintNoOutput": "CLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\u3002\u53EF\u80FD\u662F\u767B\u5F55\u5DF2\u5931\u6548\u3001\u8FDB\u7A0B\u88AB\u4E2D\u65AD\u6216\u7F51\u7EDC\u95EE\u9898\uFF1A\u5148\u91CD\u8BD5\u4E00\u6B21\uFF1B\u82E5\u4ECD\u65E0\u56DE\u590D\uFF0C\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u8F93\u5165 /login \u91CD\u65B0\u767B\u5F55\u3002",
   "error.hintInit": "\u8FD8\u9700\u8981\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI\uFF08\u590D\u5236\u914D\u7F6E\u63D0\u793A\u8BCD\u5230 WorkBuddy \u6267\u884C\uFF0C\u5B89\u88C5\u5E76\u5B8C\u6210\u767B\u5F55\uFF09\u3002",
   // 档 1 无感初始化 · 引导条（独立 CLI 主线）
   "init.bannerTitle": "BuddyBridge \u9700\u8981\u5148\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI",
-  "init.bannerDesc": "\u672C\u63D2\u4EF6\u901A\u8FC7\u672C\u5730 CodeBuddy CLI \u8C03\u7528 AI\u3002\u8BF7\u5B8C\u6210\u4E00\u6B21\u914D\u7F6E\uFF08WorkBuddy \u4F1A\u5E2E\u4F60\u5B89\u88C5\u5E76\u767B\u5F55\uFF09\uFF0C\u4E4B\u540E\u5373\u53EF\u6B63\u5E38\u5BF9\u8BDD\u3002",
+  "init.bannerDesc": "\u672C\u63D2\u4EF6\u901A\u8FC7\u5B98\u65B9 CodeBuddy CLI \u8C03\u7528 AI\u3002\u8BF7\u5B8C\u6210\u4E00\u6B21\u914D\u7F6E\uFF08WorkBuddy \u4F1A\u5E2E\u4F60\u5B89\u88C5\u5E76\u767B\u5F55\uFF09\uFF0C\u4E4B\u540E\u5373\u53EF\u6B63\u5E38\u5BF9\u8BDD\u3002\u6CE8\u610F\uFF1AWorkBuddy \u5B89\u88C5\u5305\u5185\u7F6E\u7684 lite CLI \u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C/\u767B\u5F55\uFF0C\u8BF7\u4F7F\u7528\u5B98\u65B9\u72EC\u7ACB CLI\u3002",
   "init.copyBtn": "\u590D\u5236\u914D\u7F6E\u63D0\u793A\u8BCD",
   "init.copied": "\u5DF2\u590D\u5236\u3002\u8BF7\u5728 WorkBuddy \u7684\u5BF9\u8BDD\u6846\u4E2D\u7C98\u8D34\u5E76\u53D1\u9001\uFF0C\u6309\u5B83\u7684\u6307\u5F15\u5B89\u88C5 CodeBuddy CLI \u5E76\u5B8C\u6210\u767B\u5F55\uFF0C\u7136\u540E\u5B8C\u5168\u91CD\u542F Obsidian\u3002",
   "init.copyFail": "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u5728\u63D2\u4EF6\u5B89\u88C5\u76EE\u5F55\u6216\u4ED3\u5E93\u4E2D\u67E5\u770B\u914D\u7F6E\u63D0\u793A\u8BCD\u3002",
@@ -1771,9 +1995,17 @@ var ZH = {
   "init.authAlready": "\u5DF2\u6388\u6743\uFF0C\u65E0\u9700\u6539\u52A8\u3002",
   "init.authDone": "\u6388\u6743\u5B8C\u6210\uFF1A\u5DF2\u628A Vault \u5199\u5165 {path}\uFF08\u5EFA\u8BAE\u91CD\u542F CodeBuddy \u540E\u751F\u6548\uFF09\u3002",
   "init.authFail": "\u6388\u6743\u5931\u8D25\uFF1A{msg}",
+  // 登录失效（relogin 模式）
+  "init.reloginTitle": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548",
+  "init.reloginDesc": "\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy \u4F1A\u5BFC\u81F4\u767B\u5F55\u8FC7\u671F\u3002\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\uFF08PowerShell / Terminal\uFF09\u8FD0\u884C\u4E0B\u9762\u8FD9\u6761\u547D\u4EE4\u8FDB\u5165 CLI \u754C\u9762\uFF0C\u7136\u540E\u8F93\u5165 /login \u5E76\u56DE\u8F66\uFF0C\u6309\u63D0\u793A\u5728\u6D4F\u89C8\u5668\u5B8C\u6210\u767B\u5F55\uFF0C\u518D\u70B9\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u3002\uFF08/login \u5FC5\u987B\u662F\u5728 CLI \u754C\u9762\u91CC\u8F93\u5165\u7684\u659C\u6760\u547D\u4EE4\uFF0C\u4E0D\u80FD\u4F5C\u4E3A\u547D\u4EE4\u884C\u53C2\u6570\u3002WorkBuddy \u91CC\u7684\u79EF\u5206\u4E5F\u4E0D\u80FD\u4EE3\u66FF CodeBuddy CLI \u7684\u767B\u5F55\u3002\uFF09",
+  "init.reloginCopyBtn": "\u590D\u5236\u767B\u5F55\u542F\u52A8\u547D\u4EE4",
+  "init.reloginCopied": "\u5DF2\u590D\u5236\uFF1A{cmd}\u3000\u8FD0\u884C\u5B83\u8FDB\u5165 CLI \u754C\u9762\uFF0C\u8F93\u5165 /login \u56DE\u8F66\uFF0C\u5B8C\u6210\u6D4F\u89C8\u5668\u6388\u6743\u540E\u70B9\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u3002",
+  "init.reloginRetestBtn": "\u91CD\u65B0\u68C0\u6D4B\u767B\u5F55\u72B6\u6001",
+  "init.reloginDetected": "\u68C0\u6D4B\u5230\u65B0\u7684\u767B\u5F55\u6210\u529F\u8BB0\u5F55\uFF1ACodeBuddy CLI \u767B\u5F55\u5DF2\u6062\u590D\u3002",
+  "init.reloginNotFound": "\u8FD8\u6CA1\u68C0\u6D4B\u5230\u767B\u5F55\u6210\u529F\u7684\u8BB0\u5F55\u3002\u8BF7\u786E\u8BA4\uFF1A\u2460 \u5DF2\u5728\u72EC\u7ACB\u7EC8\u7AEF\u8FD0\u884C\u4E0A\u9762\u7684\u542F\u52A8\u547D\u4EE4\uFF1B\u2461 \u5728 CLI \u754C\u9762\u91CC\u8F93\u5165\u4E86 /login \u5E76\u56DE\u8F66\uFF1B\u2462 \u6D4F\u89C8\u5668\u6388\u6743\u5728 5 \u5206\u949F\u5185\u5B8C\u6210\uFF08\u8D85\u65F6\u9700\u91CD\u6765\uFF09\u3002\u5B8C\u6210\u540E\u70B9\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u3002",
   // 消息占位 / 前缀
   "msg.stopped": "\uFF08\u5DF2\u505C\u6B62\uFF09",
-  "msg.noResponse": "\uFF08\u65E0\u54CD\u5E94\uFF0C\u8BF7\u91CD\u8BD5\uFF09",
+  "msg.noResponse": "\uFF08\u65E0\u54CD\u5E94\uFF1ACLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\uFF09",
   "msg.errorPrefix": "\u9519\u8BEF: ",
   "role.user": "\u7528\u6237",
   "role.assistant": "\u52A9\u624B",
@@ -1781,6 +2013,7 @@ var ZH = {
   "notice.convFull": "\u5BF9\u8BDD\u5DF2\u6EE1\uFF08\u6700\u591A {max} \u4E2A\uFF09\uFF0C\u8BF7\u5148\u5220\u9664\u65E7\u5BF9\u8BDD\u518D\u65B0\u5EFA",
   "notice.requestFail": "\u8BF7\u6C42\u5931\u8D25: {msg}",
   "notice.gatewayEmpty": "\u4E0A\u6E38\u7F51\u5173\u65E0\u8F93\u51FA\uFF08Empty stream\uFF09\uFF0C\u5DF2\u91CD\u7F6E\u4F1A\u8BDD\uFF0C\u8BF7\u91CD\u8BD5",
+  "notice.permissionDenied": "\u5DE5\u5177\u300C{name}\u300D\u9700\u8981\u5BA1\u6279\uFF0C\u5F53\u524D\u7248\u672C\u5C1A\u672A\u63D0\u4F9B\u4EA4\u4E92\u5BA1\u6279\uFF0C\u5DF2\u81EA\u52A8\u62D2\u7EDD\u3002\u53EF\u5728\u8BBE\u7F6E\u91CC\u6539\u6743\u9650\u6A21\u5F0F\uFF08acceptEdits / bypassPermissions\uFF09\u3002",
   // 队列
   "queue.delete": "\u5220\u9664\u8BE5\u6761",
   // 用量条（P2.5）
@@ -1796,8 +2029,10 @@ var ZH = {
   // 设置页
   "tab.heading.connection": "\u8FDE\u63A5\u914D\u7F6E",
   "settings.pathName": "CodeBuddy \u8DEF\u5F84",
-  "settings.pathDesc": "codebuddy \u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\u3002\u5982 WorkBuddy \u81EA\u5B9A\u4E49\u5B89\u88C5\uFF0C\u8DEF\u5F84\u901A\u5E38\u4E3A\uFF1A\u5B89\u88C5\u76EE\u5F55\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy\uFF08\u53F3\u952E WorkBuddy \u5FEB\u6377\u65B9\u5F0F \u2192 \u6253\u5F00\u6587\u4EF6\u4F4D\u7F6E \u53EF\u627E\u5230\u5B89\u88C5\u76EE\u5F55\uFF09",
-  "settings.pathPlaceholder": "WorkBuddy\u5B89\u88C5\u76EE\u5F55\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy",
+  "settings.pathDesc": "\u7559\u7A7A\u5373\u81EA\u52A8\u68C0\u6D4B\uFF08\u63A8\u8350\uFF09\u3002\u81EA\u52A8\u68C0\u6D4B\u4F18\u5148\u9009\u62E9\u5B98\u65B9\u72EC\u7ACB CLI\uFF08npm \u5168\u5C40\u5B89\u88C5\u3001~/.codebuddy-cli \u7B49\uFF09\uFF1B\u5982\u9700\u624B\u52A8\u6307\u5B9A\uFF0C\u8BF7\u586B codebuddy \u53EF\u6267\u884C\u6587\u4EF6\u7684\u5B8C\u6574\u8DEF\u5F84\u3002\u26A0\uFE0F \u4E0D\u8981\u586B WorkBuddy \u5185\u7F6E\u7684 resources\\app.asar.unpacked\\cli\\bin \u8DEF\u5F84\u2014\u2014\u90A3\u662F lite \u6784\u5EFA\uFF0C\u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C/\u767B\u5F55\u3002",
+  "settings.pathPlaceholder": "\u7559\u7A7A\u81EA\u52A8\u68C0\u6D4B\uFF08\u63A8\u8350\uFF09",
+  "settings.pathClearTooltip": "\u6E05\u7A7A\u8DEF\u5F84\uFF0C\u6539\u4E3A\u81EA\u52A8\u68C0\u6D4B",
+  "settings.pathCleared": "\u5DF2\u6E05\u7A7A\u8DEF\u5F84\uFF0C\u6539\u4E3A\u81EA\u52A8\u68C0\u6D4B\uFF08\u4E0B\u4E00\u6761\u6D88\u606F\u751F\u6548\uFF09",
   "settings.nodeName": "Node \u8DEF\u5F84\uFF08\u53EF\u9009\uFF09",
   "settings.nodeDesc": "\u7559\u7A7A\u81EA\u52A8\u68C0\u6D4B\u3002\u4EC5\u5F53\u4EE5\u7EAF\u811A\u672C\u65B9\u5F0F\u542F\u52A8 codebuddy\uFF08\u975E .exe/.cmd\uFF09\u65F6\u4F7F\u7528\u3002",
   "settings.autoDetect": "\u81EA\u52A8\u68C0\u6D4B",
@@ -1815,7 +2050,7 @@ var ZH = {
   "settings.permissionDontAsk": "dontAsk\uFF08\u81EA\u52A8\u6267\u884C\uFF09",
   "settings.permissionBypass": "bypassPermissions\uFF08\u7ED5\u8FC7\u5168\u90E8\uFF09",
   "settings.modelName": "\u9ED8\u8BA4\u6A21\u578B",
-  "settings.modelDesc": "\u4EC5 ACP \u4F20\u8F93\u751F\u6548\uFF0C\u4E0B\u4E00\u6761\u6D88\u606F\u524D\u81EA\u52A8\u5207\u6362\uFF08\u91CD\u5EFA\u8FDB\u7A0B\u5E76\u7EED\u63A5\u4E0A\u4E0B\u6587\uFF0C\u4E0D\u4E22\u5386\u53F2\uFF09\uFF1B\u514D\u8D39\u6A21\u578B\u81EA\u52A8\u8BC6\u522B\uFF08\u5982 hy3 / hy4\uFF09\u3002\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u5219\u4E0D\u4F20 --model\u3002",
+  "settings.modelDesc": "print \u4E0E ACP \u4F20\u8F93\u5747\u751F\u6548\uFF08print \u968F\u6BCF\u6761\u6D88\u606F\u4F20 --model\uFF1BACP \u5728\u4E0B\u4E00\u6761\u6D88\u606F\u524D\u5207\u6362\u5E76\u7EED\u63A5\u4E0A\u4E0B\u6587\uFF09\u3002\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u5219\u4E0D\u4F20 --model\u3002\u514D\u8D39\u6807\u8BB0\u6765\u81EA CLI \u672C\u5730\u7F13\u5B58\uFF0C\u53EF\u80FD\u8FC7\u65F6\uFF0C\u8BF7\u4EE5 CLI \u5B9E\u9645\u53EF\u7528\u4E3A\u51C6\u3002",
   "settings.modelAuto": "\u8DDF\u968F CLI \u9ED8\u8BA4",
   "settings.modelFree": "\u514D\u8D39",
   "tab.heading.injection": "\u4E0A\u4E0B\u6587\u6CE8\u5165",
@@ -1922,11 +2157,15 @@ var EN = {
   "error.retryAria": "Retry last send",
   "error.hintPath": "Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.",
   "error.hintNode": "Confirm Node.js is installed correctly, or run the environment setup prompt.",
-  "error.hintTimeout": "Request timed out, please retry.",
+  "error.hintTimeout": "Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired \u2014 open codebuddy in a standalone terminal, type /login and press Enter, then retry.",
+  "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open codebuddy in a standalone terminal, type /login and press Enter, then retry.",
+  "error.hintBundledCli": "You are using the CLI bundled inside WorkBuddy, which usually cannot run or sign in on its own. Install the official standalone CLI: npm install -g @tencent-ai/codebuddy-code, open it in a standalone terminal, type /login, then set its full path in settings.",
+  "error.hintEnvPolluted": "This process inherited WorkBuddy\u2019s config-directory environment variable ({dir}), so the CLI reads the wrong login state \u2014 the \u201Cnot signed in\u201D error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.",
+  "error.hintNoOutput": "The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open codebuddy in a standalone terminal and type /login.",
   "error.hintInit": "BuddyBridge needs a usable CodeBuddy CLI configured (paste the setup prompt into WorkBuddy; it installs and signs in for you).",
   // 档 1 无感初始化 · 引导条 (v1 init banner, standalone-CLI primary)
   "init.bannerTitle": "BuddyBridge needs a usable CodeBuddy CLI configured",
-  "init.bannerDesc": "This plugin uses a local CodeBuddy CLI for AI. Complete one setup (WorkBuddy will install and sign in for you), then you can chat.",
+  "init.bannerDesc": "This plugin uses the official CodeBuddy CLI for AI. Complete one setup (WorkBuddy will install and sign in for you), then you can chat. Note: the lite CLI bundled inside WorkBuddy usually cannot run or sign in on its own \u2014 use the official standalone CLI.",
   "init.copyBtn": "Copy setup prompt",
   "init.copied": "Copied. Paste it into the WorkBuddy dialog and send; follow its steps to install CodeBuddy CLI and sign in, then fully restart Obsidian.",
   "init.copyFail": "Copy failed. Find the setup prompt in the plugin folder or repository.",
@@ -1941,14 +2180,23 @@ var EN = {
   "init.authAlready": "Already authorized, no change needed.",
   "init.authDone": "Authorized: Vault written to {path} (recommend restarting CodeBuddy to take effect).",
   "init.authFail": "Authorization failed: {msg}",
+  // Expired login (relogin mode)
+  "init.reloginTitle": "The CodeBuddy CLI login has expired",
+  "init.reloginDesc": "CodeBuddy sign-ins expire after long periods of disuse. Run the command below in a standalone terminal (PowerShell / Terminal) to open the CLI, then type /login and press Enter, finish signing in via the browser, and click \u201CRe-check\u201D. (/login is a slash command inside the CLI \u2014 passing it as a command-line argument is treated as a normal prompt. WorkBuddy credits do not replace a CodeBuddy CLI sign-in.)",
+  "init.reloginCopyBtn": "Copy login launch command",
+  "init.reloginCopied": "Copied: {cmd} \u2014 run it to open the CLI, type /login, finish the browser sign-in, then click \u201CRe-check\u201D.",
+  "init.reloginRetestBtn": "Re-check login",
+  "init.reloginDetected": "A new successful login was detected: the CodeBuddy CLI login is restored.",
+  "init.reloginNotFound": "No successful login has been detected yet. Check that: \u2460 you ran the launch command above in a standalone terminal; \u2461 you typed /login in the CLI and pressed Enter; \u2462 the browser authorization finished within 5 minutes (otherwise retry). Then click \u201CRe-check\u201D.",
   "msg.stopped": " (stopped)",
-  "msg.noResponse": " (no response, please retry)",
+  "msg.noResponse": " (no response: the CLI returned nothing)",
   "msg.errorPrefix": "Error: ",
   "role.user": "User",
   "role.assistant": "Assistant",
   "notice.convFull": "Conversation limit reached (max {max}), delete an old conversation first",
   "notice.requestFail": "Request failed: {msg}",
   "notice.gatewayEmpty": "Gateway returned empty stream, session has been reset, please retry",
+  "notice.permissionDenied": "Tool \u201C{name}\u201D needs approval. Interactive approval is not available yet, so it was auto-rejected. Change the permission mode in settings (acceptEdits / bypassPermissions) if needed.",
   "queue.delete": "Remove this item",
   "usage.label": "Context {tokens} / {window} ({pct}%)",
   "marker.currentNote": "[System injection\xB7Current note: {path}]",
@@ -1960,8 +2208,10 @@ var EN = {
   "marker.sessionReset": "[System injection\xB7Session reset] This is your earlier conversation with this user (the session was reset due to a gateway failure), provided as background reference only:",
   "tab.heading.connection": "Connection",
   "settings.pathName": "CodeBuddy path",
-  "settings.pathDesc": "Path to the codebuddy executable. For a custom WorkBuddy install, the path is usually: install-dir\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy (right-click the WorkBuddy shortcut \u2192 Open file location to find the install dir)",
-  "settings.pathPlaceholder": "WorkBuddy install dir\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy",
+  "settings.pathDesc": "Leave empty to auto-detect (recommended). Auto-detection prefers the official standalone CLI (npm global install, ~/.codebuddy-cli, etc.); fill the full path of the codebuddy executable only if detection fails. \u26A0\uFE0F Do not use WorkBuddy\u2019s bundled resources\\app.asar.unpacked\\cli\\bin path \u2014 that lite build usually cannot run or sign in on its own.",
+  "settings.pathPlaceholder": "Leave empty to auto-detect (recommended)",
+  "settings.pathClearTooltip": "Clear the path and switch back to auto-detection",
+  "settings.pathCleared": "Path cleared; auto-detection will be used for the next message.",
   "settings.nodeName": "Node path (optional)",
   "settings.nodeDesc": "Leave empty for auto-detection. Only used when codebuddy is launched as a bare script (not .exe/.cmd).",
   "settings.autoDetect": "Auto-detect",
@@ -1979,7 +2229,7 @@ var EN = {
   "settings.permissionDontAsk": "dontAsk (auto-run all)",
   "settings.permissionBypass": "bypassPermissions (bypass all)",
   "settings.modelName": "Default model",
-  "settings.modelDesc": 'Applies to ACP only; takes effect before your next message (the process restarts and resumes context, no history lost). Free models auto-detected (e.g. hy3 / hy4); "Follow CLI default" passes no --model.',
+  "settings.modelDesc": 'Applies to both print and ACP (print passes --model per message; ACP switches before the next message and resumes context). "Follow CLI default" passes no --model. Free tags come from the CLI cache and may be stale; trust what the CLI actually accepts.',
   "settings.modelAuto": "Follow CLI default",
   "settings.modelFree": "Free",
   "tab.heading.injection": "Context injection",
@@ -2539,11 +2789,13 @@ var BUILTIN_INIT_PROMPT = `\u8BF7\u4E3A\u8FD9\u53F0\u7535\u8111\u7684 Obsidian B
 > \u27A1\uFE0F **\u7ACB\u523B\u628A <CLI_JS> \u5B8C\u6574\u8DEF\u5F84\u8D34\u7ED9\u7528\u6237\u3002\u5230\u8FD9\u4E00\u523B\uFF0C\u6700\u7EC8\u8981\u586B\u7684\u4E24\u4E2A\u5730\u5740\u90FD\u5DF2\u9F50\u5907\uFF0C\u8BF7\u660E\u786E\u544A\u8BC9\u7528\u6237\u73B0\u5728\u5C31\u53EF\u4EE5\u53BB Obsidian \u586B\u4E86\u3002**
 
 \u7B2C 4 \u6B65\uFF1A\u5B8C\u6210 CLI \u767B\u5F55\uFF08\u5FC5\u987B\u7528\u6237\u672C\u4EBA\uFF09
-\u8FD0\u884C "<NODE>" "<CLI_JS>" /login\uFF0C\u5F15\u5BFC\u7528\u6237\u7528\u817E\u8BAF\u4E91\u8D26\u53F7\u5B8C\u6210\u767B\u5F55\uFF08\u4F1A\u5F39\u6D4F\u89C8\u5668\u6216\u7ED9\u8BBE\u5907\u7801\uFF09\u3002**\u5FC5\u987B\u5728\u72EC\u7ACB\u7EC8\u7AEF\u91CC\u8DD1**\uFF08PowerShell / Windows Terminal\uFF09\uFF0C\u4E0D\u8981\u7528 WorkBuddy \u5185\u7F6E\u7EC8\u7AEF\uFF08\u90A3\u91CC\u9762\u6CE8\u5165\u4E86\u6C99\u7BB1\u4EE3\u7406\u548C CODEBUDDY_CONFIG_DIR\uFF0C\u4F1A\u5E72\u6270\u8BA4\u8BC1\uFF09\u3002
+\u5148\u542F\u52A8\u4EA4\u4E92\u5F0F CLI\uFF1A"<NODE>" "<CLI_JS>"\uFF0C\u8FDB\u5165\u754C\u9762\u540E**\u624B\u52A8\u8F93\u5165 \`/login\` \u5E76\u56DE\u8F66**\u3002
+\u26A0\uFE0F CLI 2.187 \u5B9E\u6D4B\uFF1A\u628A \`/login\` \u76F4\u63A5\u5F53\u547D\u4EE4\u884C\u53C2\u6570\uFF08\`codebuddy /login\`\uFF09\u4F1A\u88AB\u5F53\u4F5C\u666E\u901A\u63D0\u95EE\u53D1\u7ED9\u6A21\u578B\uFF0C**\u4E0D\u4F1A**\u89E6\u53D1\u767B\u5F55\uFF1B\u5FC5\u987B\u5728 CLI \u754C\u9762\u5185\u8F93\u5165\u659C\u6760\u547D\u4EE4\u3002
+\u968F\u540E\u5F15\u5BFC\u7528\u6237\u7528\u817E\u8BAF\u4E91\u8D26\u53F7\u5B8C\u6210\u767B\u5F55\uFF08\u4F1A\u5F39\u6D4F\u89C8\u5668\u6216\u7ED9\u8BBE\u5907\u7801\uFF09\u3002**\u5FC5\u987B\u5728\u72EC\u7ACB\u7EC8\u7AEF\u91CC\u8DD1**\uFF08PowerShell / Windows Terminal\uFF09\uFF0C\u4E0D\u8981\u7528 WorkBuddy \u5185\u7F6E\u7EC8\u7AEF\uFF08\u90A3\u91CC\u9762\u6CE8\u5165\u4E86\u6C99\u7BB1\u4EE3\u7406\u548C CODEBUDDY_CONFIG_DIR\uFF0C\u4F1A\u5E72\u6270\u8BA4\u8BC1\uFF09\u3002
 \u26A0\uFE0F \u5173\u952E\u7EA6\u675F\uFF0C\u539F\u6837\u544A\u77E5\u7528\u6237\uFF1A
 1. \u6D4F\u89C8\u5668\u6388\u6743\u5FC5\u987B\u5728 **5 \u5206\u949F**\u5185\u5B8C\u6210\uFF0C\u5426\u5219 CLI \u62A5 TimeoutError \u5E76\u4F5C\u5E9F\u672C\u6B21\u767B\u5F55\uFF1B
 2. \u6388\u6743\u540E**\u4E0D\u8981\u5173\u7EC8\u7AEF**\uFF0C\u7B49\u5B83\u81EA\u5DF1\u6253\u5370\u6210\u529F\uFF1B
-3. \u82E5\u62A5 EADDRINUSE ... 51773\uFF0C\u6539\u7528 /login --port <\u7A7A\u95F2\u7AEF\u53E3>\u3002
+3. \u82E5\u62A5 EADDRINUSE ... 51773\uFF0C\u5728 CLI \u754C\u9762\u91CC\u6539\u7528 \`/login --port <\u7A7A\u95F2\u7AEF\u53E3>\` \u91CD\u8BD5\u3002
 \uFF08\u82E5\u7528\u6237\u5DF2\u6709 API Key\uFF0C\u53EF\u6539\u7528 setx CODEBUDDY_API_KEY "<key>"\uFF0C\u6B64\u65B9\u5F0F\u4F60\u80FD\u4EE3\u52B3\u3002\uFF09
 **\u9A8C\u8BC1\u767B\u5F55\uFF08\u91CD\u8981\uFF09\uFF1A\u4F18\u5148\u7528\u65E5\u5FD7\uFF0C\u6BD4\u8DD1 CLI \u53EF\u9760\u3002** \u67E5\u770B %USERPROFILE%\\.codebuddy\\logs\\<\u65E5\u671F>\\<\u7528\u6237>__*.log\uFF0C\u641C \`userId changed:  -> <uuid>\`\u3002\u51FA\u73B0\u6709\u6548 uuid = \u767B\u5F55\u6210\u529F\u3002**\u4E0D\u8981\u8DD1 CLI \u5B9E\u6D4B\u53BB\u9A8C\u8BC1\u767B\u5F55\uFF08\u4F1A\u88AB\u73AF\u5883\u6C61\u67D3\u9A97\u6210\u5047\u9634\u6027\uFF09\u3002**
 
@@ -2609,11 +2861,13 @@ var BUILTIN_INIT_PROMPT_MAC = `\u8BF7\u4E3A\u8FD9\u53F0\u7535\u8111\u7684 Obsidi
 > \u27A1\uFE0F **\u7ACB\u523B\u628A <CLI_JS> \u5B8C\u6574\u8DEF\u5F84\u8D34\u7ED9\u7528\u6237\u3002\u5230\u8FD9\u4E00\u523B\uFF0C\u6700\u7EC8\u8981\u586B\u7684\u4E24\u4E2A\u5730\u5740\u90FD\u5DF2\u9F50\u5907\uFF0C\u8BF7\u660E\u786E\u544A\u8BC9\u7528\u6237\u73B0\u5728\u5C31\u53EF\u4EE5\u53BB Obsidian \u586B\u4E86\u3002**
 
 \u7B2C 4 \u6B65\uFF1A\u5B8C\u6210 CLI \u767B\u5F55\uFF08\u5FC5\u987B\u7528\u6237\u672C\u4EBA\uFF09
-\u8FD0\u884C "<NODE>" "<CLI_JS>" /login\uFF0C\u5F15\u5BFC\u7528\u6237\u7528\u817E\u8BAF\u4E91\u8D26\u53F7\u5B8C\u6210\u767B\u5F55\uFF08\u4F1A\u5F39\u6D4F\u89C8\u5668\u6216\u7ED9\u8BBE\u5907\u7801\uFF09\u3002**\u5FC5\u987B\u5728\u72EC\u7ACB\u7EC8\u7AEF\u91CC\u8DD1**\uFF08Terminal.app / iTerm\uFF09\uFF0C\u4E0D\u8981\u7528\u6CE8\u5165\u73AF\u5883\u53D8\u91CF\u7684\u5185\u7F6E\u7EC8\u7AEF\u3002
+\u5148\u542F\u52A8\u4EA4\u4E92\u5F0F CLI\uFF1A"<NODE>" "<CLI_JS>"\uFF0C\u8FDB\u5165\u754C\u9762\u540E**\u624B\u52A8\u8F93\u5165 \`/login\` \u5E76\u56DE\u8F66**\u3002
+\u26A0\uFE0F CLI 2.187 \u5B9E\u6D4B\uFF1A\u628A \`/login\` \u76F4\u63A5\u5F53\u547D\u4EE4\u884C\u53C2\u6570\uFF08\`codebuddy /login\`\uFF09\u4F1A\u88AB\u5F53\u4F5C\u666E\u901A\u63D0\u95EE\u53D1\u7ED9\u6A21\u578B\uFF0C**\u4E0D\u4F1A**\u89E6\u53D1\u767B\u5F55\uFF1B\u5FC5\u987B\u5728 CLI \u754C\u9762\u5185\u8F93\u5165\u659C\u6760\u547D\u4EE4\u3002
+\u968F\u540E\u5F15\u5BFC\u7528\u6237\u7528\u817E\u8BAF\u4E91\u8D26\u53F7\u5B8C\u6210\u767B\u5F55\uFF08\u4F1A\u5F39\u6D4F\u89C8\u5668\u6216\u7ED9\u8BBE\u5907\u7801\uFF09\u3002**\u5FC5\u987B\u5728\u72EC\u7ACB\u7EC8\u7AEF\u91CC\u8DD1**\uFF08Terminal.app / iTerm\uFF09\uFF0C\u4E0D\u8981\u7528\u6CE8\u5165\u73AF\u5883\u53D8\u91CF\u7684\u5185\u7F6E\u7EC8\u7AEF\u3002
 \u26A0\uFE0F \u5173\u952E\u7EA6\u675F\uFF0C\u539F\u6837\u544A\u77E5\u7528\u6237\uFF1A
 1. \u6D4F\u89C8\u5668\u6388\u6743\u5FC5\u987B\u5728 **5 \u5206\u949F**\u5185\u5B8C\u6210\uFF0C\u5426\u5219 CLI \u62A5 TimeoutError \u5E76\u4F5C\u5E9F\u672C\u6B21\u767B\u5F55\uFF1B
 2. \u6388\u6743\u540E**\u4E0D\u8981\u5173\u7EC8\u7AEF**\uFF0C\u7B49\u5B83\u81EA\u5DF1\u6253\u5370\u6210\u529F\uFF1B
-3. \u82E5\u62A5 EADDRINUSE ... 51773\uFF0C\u6539\u7528 /login --port <\u7A7A\u95F2\u7AEF\u53E3>\u3002
+3. \u82E5\u62A5 EADDRINUSE ... 51773\uFF0C\u5728 CLI \u754C\u9762\u91CC\u6539\u7528 \`/login --port <\u7A7A\u95F2\u7AEF\u53E3>\` \u91CD\u8BD5\u3002
 \uFF08\u82E5\u7528\u6237\u5DF2\u6709 API Key\uFF0C\u53EF\u6539\u7528 \`export CODEBUDDY_API_KEY="<key>"\`\uFF0C\u6B64\u65B9\u5F0F\u4F60\u80FD\u4EE3\u52B3\uFF1B\u6CE8\u610F\u5B83\u662F\u4F1A\u8BDD\u7EA7\u73AF\u5883\u53D8\u91CF\uFF0C\u7528\u6237\u91CD\u542F shell \u540E\u9700\u91CD\u65B0 export\u3002\uFF09
 **\u9A8C\u8BC1\u767B\u5F55\uFF08\u91CD\u8981\uFF09\uFF1A\u4F18\u5148\u7528\u65E5\u5FD7\uFF0C\u6BD4\u8DD1 CLI \u53EF\u9760\u3002** \u67E5\u770B ~/.codebuddy/logs/<\u65E5\u671F>/<\u7528\u6237>__*.log\uFF0C\u641C \`userId changed:  -> <uuid>\`\u3002\u51FA\u73B0\u6709\u6548 uuid = \u767B\u5F55\u6210\u529F\u3002**\u4E0D\u8981\u8DD1 CLI \u5B9E\u6D4B\u53BB\u9A8C\u8BC1\u767B\u5F55\uFF08\u53EF\u80FD\u88AB\u73AF\u5883\u9A97\u6210\u5047\u9634\u6027\uFF09\u3002**
 
@@ -2744,6 +2998,53 @@ function hasCliLoginTraces(homeDir = (0, import_os3.homedir)()) {
   }
   return false;
 }
+var LOGIN_EVENT_LINE = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\].*?userId changed:.*?->\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
+async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) {
+  var _a;
+  const logsRoot = (0, import_path3.join)(homeDir, ".codebuddy", "logs");
+  let days;
+  try {
+    days = (await (0, import_promises3.readdir)(logsRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name)).map((e) => e.name).sort().slice(-2);
+  } catch (e) {
+    return false;
+  }
+  for (const day of days) {
+    const dir = (0, import_path3.join)(logsRoot, day);
+    let files;
+    try {
+      files = (await (0, import_promises3.readdir)(dir)).filter((f) => f.endsWith(".log"));
+    } catch (e) {
+      continue;
+    }
+    for (const f of files) {
+      const filePath = (0, import_path3.join)(dir, f);
+      try {
+        const st = await (0, import_promises3.stat)(filePath);
+        if (st.mtimeMs < sinceMs - 5 * 6e4)
+          continue;
+        const text = await (0, import_promises3.readFile)(filePath, "utf-8");
+        for (const raw of text.split("\n")) {
+          const m = LOGIN_EVENT_LINE.exec(raw.trim());
+          if (!m)
+            continue;
+          const ts = new Date(
+            Number(m[1]),
+            Number(m[2]) - 1,
+            Number(m[3]),
+            Number(m[4]),
+            Number(m[5]),
+            Number(m[6]),
+            Number((_a = m[7]) != null ? _a : "0")
+          ).getTime();
+          if (Number.isFinite(ts) && ts >= sinceMs - 5e3)
+            return true;
+        }
+      } catch (e) {
+      }
+    }
+  }
+  return false;
+}
 async function applyVaultAuth(vaultPath, homeDir = (0, import_os3.homedir)()) {
   const path2 = cliSettingsPath(homeDir);
   const settings = await readCliSettings(homeDir);
@@ -2782,6 +3083,10 @@ var BuddyBridgeChatView = class extends import_obsidian.ItemView {
     this.currentUsage = null;
     /** 模型目录缓存（懒加载一次；面板重开时重置刷新）。 */
     this.modelCatalog = null;
+    /** 引导条模式：setup=未配置（安装/登录引导）；relogin=登录过期（只引导重新登录）。 */
+    this.initBannerMode = "setup";
+    /** relogin 横幅首次显示的本地时间：只找这之后写入的 `userId changed` 登录日志。 */
+    this.loginBannerShownAt = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     this.initPollTimer = null;
     /** 各会话当前流式中的 assistant 消息 id（convId → msgId）；多会话各自一条流，互不串窗。 */
@@ -2890,6 +3195,9 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   async onOpen() {
     var _a, _b, _c, _d, _e;
     this.api.cancel();
+    this.api.onPermissionCancelled = (toolName) => {
+      new import_obsidian.Notice(tF("notice.permissionDenied", { name: toolName }));
+    };
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT);
     for (const leaf of leaves) {
       if (leaf !== this.leaf) {
@@ -2935,17 +3243,29 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       })
     );
     this.initBanner = container.createDiv({ cls: "buddybridge-init-banner buddybridge-hidden" });
-    this.initBanner.createDiv({ cls: "buddybridge-init-banner-title", text: t("init.bannerTitle") });
-    this.initBanner.createDiv({ cls: "buddybridge-init-banner-desc", text: t("init.bannerDesc") });
+    this.initBannerTitle = this.initBanner.createDiv({ cls: "buddybridge-init-banner-title", text: t("init.bannerTitle") });
+    this.initBannerDesc = this.initBanner.createDiv({ cls: "buddybridge-init-banner-desc", text: t("init.bannerDesc") });
+    this.initBannerCommand = this.initBanner.createEl("code", {
+      cls: "buddybridge-init-banner-command buddybridge-hidden"
+    });
     const initActions = this.initBanner.createDiv({ cls: "buddybridge-init-banner-actions" });
-    const copyBtn = initActions.createEl("button", {
+    this.initSetupBtn = initActions.createEl("button", {
       text: t("init.copyBtn"),
       cls: "mod-cta buddybridge-init-copy-btn"
     });
-    copyBtn.onclick = async (e) => {
+    this.initSetupBtn.onclick = async (e) => {
       e.preventDefault();
       e.stopPropagation();
       await this.copyInitPrompt();
+    };
+    this.initReloginBtn = initActions.createEl("button", {
+      text: t("init.reloginCopyBtn"),
+      cls: "mod-cta buddybridge-init-relogin-btn buddybridge-hidden"
+    });
+    this.initReloginBtn.onclick = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      await this.copyLoginCommand();
     };
     const openBtn = initActions.createEl("button", {
       text: t("init.openWorkbuddy"),
@@ -2956,11 +3276,11 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       e.stopPropagation();
       void this.openWorkbuddy();
     };
-    const retestBtn = initActions.createEl("button", {
+    this.initRetestBtn = initActions.createEl("button", {
       text: t("init.retestBtn"),
       cls: "buddybridge-init-retest-btn"
     });
-    retestBtn.onclick = async (e) => {
+    this.initRetestBtn.onclick = async (e) => {
       e.preventDefault();
       e.stopPropagation();
       await this.retestInit();
@@ -3035,6 +3355,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
   }
   async onClose() {
+    this.api.onPermissionCancelled = null;
     this.stopInitPolling();
     this.markdownComponent.unload();
   }
@@ -3316,6 +3637,19 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
   }
   getErrorHint(errorMsg) {
+    const cliKind = classifyCliPath(this.api.getCodebuddyPath());
+    if (cliKind === "bundled" && (isAuthFailureMessage(errorMsg) || shouldShowInitBanner(errorMsg))) {
+      this.showInitBanner();
+      return t("error.hintBundledCli");
+    }
+    if (isAuthFailureMessage(errorMsg)) {
+      this.showReloginBanner();
+      const pollutedDir = getConfigDirEnvWarning();
+      return pollutedDir ? tF("error.hintEnvPolluted", { dir: pollutedDir }) : t("error.hintRelogin");
+    }
+    if (errorMsg.trim() === t("msg.noResponse").trim()) {
+      return t("error.hintNoOutput");
+    }
     if (shouldShowInitBanner(errorMsg)) {
       this.showInitBanner();
       return t("error.hintInit");
@@ -3331,31 +3665,91 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
     return null;
   }
-  /** 显示「无感初始化」引导条（幂等：以 DOM 的 hidden 类为唯一真源，不靠布尔状态，避免漂移后按钮失效）。 */
+  /** 显示「未配置 CLI」引导条（幂等：以 DOM 的 hidden 类为唯一真源，不靠布尔状态，避免漂移后按钮失效）。 */
   showInitBanner() {
-    if (this.initBanner && !this.isInitBannerVisible) {
+    this.showBanner("setup");
+  }
+  /** 显示「登录已失效」引导条：文案与主按钮切到「重新登录」，不启动就绪轮询。 */
+  showReloginBanner() {
+    this.showBanner("relogin");
+  }
+  showBanner(mode) {
+    const wasVisible = this.isInitBannerVisible;
+    this.applyBannerMode(mode);
+    if (this.initBanner && !wasVisible) {
       this.initBanner.removeClass("buddybridge-hidden");
+    }
+    if (mode === "relogin") {
+      if (!wasVisible)
+        this.loginBannerShownAt = Date.now();
+    } else {
+      this.loginBannerShownAt = null;
     }
     this.startInitPolling();
   }
-  /** 收起「无感初始化」引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
+  /** 切换引导条文案与主按钮（setup ↔ relogin）。 */
+  applyBannerMode(mode) {
+    var _a, _b, _c;
+    this.initBannerMode = mode;
+    const relogin = mode === "relogin";
+    (_a = this.initBannerTitle) == null ? void 0 : _a.setText(t(relogin ? "init.reloginTitle" : "init.bannerTitle"));
+    (_b = this.initBannerDesc) == null ? void 0 : _b.setText(t(relogin ? "init.reloginDesc" : "init.bannerDesc"));
+    (_c = this.initRetestBtn) == null ? void 0 : _c.setText(t(relogin ? "init.reloginRetestBtn" : "init.retestBtn"));
+    if (this.initBannerCommand) {
+      if (relogin) {
+        this.initBannerCommand.setText(this.buildLoginCommand());
+        this.initBannerCommand.removeClass("buddybridge-hidden");
+      } else {
+        this.initBannerCommand.addClass("buddybridge-hidden");
+      }
+    }
+    if (this.initSetupBtn) {
+      if (relogin)
+        this.initSetupBtn.addClass("buddybridge-hidden");
+      else
+        this.initSetupBtn.removeClass("buddybridge-hidden");
+    }
+    if (this.initReloginBtn) {
+      if (relogin)
+        this.initReloginBtn.removeClass("buddybridge-hidden");
+      else
+        this.initReloginBtn.addClass("buddybridge-hidden");
+    }
+  }
+  /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
   hideInitBanner() {
     this.stopInitPolling();
     if (this.initBanner && this.isInitBannerVisible) {
       this.initBanner.addClass("buddybridge-hidden");
     }
+    this.initBannerMode = "setup";
+    this.loginBannerShownAt = null;
   }
   /** 引导条当前是否可见（以元素实际 hidden 类为准，不用成员变量，杜绝「按钮点了没反应」）。 */
   get isInitBannerVisible() {
     return !!this.initBanner && !this.initBanner.hasClass("buddybridge-hidden");
   }
-  /** 启动「就绪自动收起」轮询：每 5s 轻量检测一次，就绪即收引导条并停表。只读文件、不 spawn。 */
+  /**
+   * 启动「自动收起」轮询：每 5s 轻量检测一次（只读文件、不 spawn）。
+   * - setup：环境是否就绪（登录痕迹 + Vault 授权）；
+   * - relogin：是否出现横幅显示之后的 `userId changed` 登录成功日志。
+   */
   startInitPolling() {
     if (this.initPollTimer !== null)
       return;
     this.initPollTimer = window.setInterval(async () => {
       if (!this.isInitBannerVisible) {
         this.stopInitPolling();
+        return;
+      }
+      if (this.initBannerMode === "relogin") {
+        const since = this.loginBannerShownAt;
+        if (since !== null && await hasLoginEventSince(since)) {
+          this.stopInitPolling();
+          this.api.disposeAcp();
+          this.hideInitBanner();
+          new import_obsidian.Notice(t("init.reloginDetected"));
+        }
         return;
       }
       if (await this.isInitReady()) {
@@ -3372,26 +3766,56 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       this.initPollTimer = null;
     }
   }
+  /** 复制文本到剪贴板（安全上下文用 Clipboard API，否则 textarea + execCommand fallback）。 */
+  async copyToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.addClass("buddybridge-clipboard-helper");
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (!ok)
+      throw new Error("execCommand copy failed");
+  }
   /** 复制内置初始化提示词到剪贴板（用户点按钮触发）。按平台取版：Windows=GUI 场景，macOS/Linux=系统 node。 */
   async copyInitPrompt() {
-    const promptText = getBuiltinInitPrompt();
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(promptText);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = promptText;
-        ta.addClass("buddybridge-clipboard-helper");
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-        if (!ok)
-          throw new Error("execCommand copy failed");
-      }
+      await this.copyToClipboard(getBuiltinInitPrompt());
       new import_obsidian.Notice(t("init.copied"));
     } catch (e) {
       console.error("[BB] \u590D\u5236\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u5931\u8D25:", e);
+      new import_obsidian.Notice(t("init.copyFail"));
+    }
+  }
+  /**
+   * 生成「启动 CLI 以重新登录」命令。
+   * ⚠️ CLI 2.187 实测：`codebuddy /login` 会把 `/login` 当普通提问发给模型，不会触发登录；
+   * `/login` 是 CLI **界面内**的斜杠命令。所以这里只复制「启动命令」，由用户在界面里输入 /login。
+   * 独立终端很关键：WorkBuddy 内置终端会注入 CODEBUDDY_CONFIG_DIR，导致登录写到错误目录。
+   */
+  buildLoginCommand() {
+    var _a, _b;
+    const settings = this.pluginSettings;
+    const cli = ((_a = settings == null ? void 0 : settings.codebuddyPath) == null ? void 0 : _a.trim()) || "";
+    if (!cli)
+      return "codebuddy";
+    if (/\.(cmd|exe|bat)$/i.test(cli))
+      return `"${cli}"`;
+    const node = ((_b = settings == null ? void 0 : settings.nodePath) == null ? void 0 : _b.trim()) || "node";
+    return `"${node}" "${cli}"`;
+  }
+  async copyLoginCommand() {
+    const cmd = this.buildLoginCommand();
+    try {
+      await this.copyToClipboard(cmd);
+      new import_obsidian.Notice(tF("init.reloginCopied", { cmd }));
+    } catch (e) {
+      console.error("[BB] \u590D\u5236\u767B\u5F55\u547D\u4EE4\u5931\u8D25:", e);
       new import_obsidian.Notice(t("init.copyFail"));
     }
   }
@@ -3460,6 +3884,18 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    * 避免「检测通过但一输入就报错」的误导。
    */
   async retestInit() {
+    var _a;
+    if (this.initBannerMode === "relogin") {
+      const since = (_a = this.loginBannerShownAt) != null ? _a : Date.now();
+      if (await hasLoginEventSince(since)) {
+        this.api.disposeAcp();
+        this.hideInitBanner();
+        new import_obsidian.Notice(t("init.reloginDetected"));
+      } else {
+        new import_obsidian.Notice(t("init.reloginNotFound"));
+      }
+      return;
+    }
     if (await this.isInitReady()) {
       this.hideInitBanner();
       new import_obsidian.Notice(t("init.retestOk"));
@@ -3858,7 +4294,11 @@ ${base}` : base);
         const hasContent = Boolean(textContent || thinkingContent || parts.length > 0);
         const stopped = this.stopRequests.has(convId);
         if (!hasContent) {
-          this.manager.updateMessage(convId, aiMsg.id, stopped ? t("msg.stopped") : t("msg.noResponse"));
+          this.manager.updateMessage(
+            convId,
+            aiMsg.id,
+            stopped ? t("msg.stopped") : `${t("msg.errorPrefix")}${t("msg.noResponse")}`
+          );
         } else if (stopped && textContent) {
           this.manager.updateMessage(convId, aiMsg.id, textContent + "\n\n" + t("msg.stopped"));
         } else if (isGatewayEmptyStream(textContent, thinkingContent.length, parts.length)) {
@@ -3867,6 +4307,9 @@ ${base}` : base);
           this.manager.setSessionId(convId, this.api.generateId());
           this.preserveRecentContext(convId);
           new import_obsidian.Notice(t("notice.gatewayEmpty"));
+        } else if (parts.length === 0 && !thinkingContent && isAuthFailureText(textContent)) {
+          this.manager.updateMessage(convId, aiMsg.id, `${t("msg.errorPrefix")}${textContent.trim()}`);
+          this.manager.updateMessageParts(convId, aiMsg.id, void 0, true);
         } else {
           this.manager.updateMessage(convId, aiMsg.id, textContent);
         }
@@ -4105,8 +4548,8 @@ ${base}` : base);
       return [];
     try {
       const isMd = p.toLowerCase().endsWith(".md");
-      const stat = await this.app.vault.adapter.stat(p);
-      if (isMd && stat && stat.size <= ATTACH_MAX_READ_BYTES) {
+      const stat2 = await this.app.vault.adapter.stat(p);
+      if (isMd && stat2 && stat2.size <= ATTACH_MAX_READ_BYTES) {
         let content = await this.app.vault.adapter.read(p);
         if (content.length > ATTACH_MAX_FILE_CHARS) {
           content = content.slice(0, ATTACH_MAX_FILE_CHARS) + tF("attach.truncated");
@@ -4265,10 +4708,20 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
     containerEl.empty();
     const plugin = this.plugin;
     new import_obsidian3.Setting(containerEl).setName(t("tab.heading.connection")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.pathName")).setDesc(t("settings.pathDesc")).addText((text) => text.setPlaceholder(t("settings.pathPlaceholder")).setValue(plugin.settings.codebuddyPath).onChange(async (value) => {
-      plugin.settings.codebuddyPath = value;
-      plugin.api.setCodebuddyPath(value);
+    let pathText;
+    new import_obsidian3.Setting(containerEl).setName(t("settings.pathName")).setDesc(t("settings.pathDesc")).addText((text) => {
+      pathText = text;
+      text.setPlaceholder(t("settings.pathPlaceholder")).setValue(plugin.settings.codebuddyPath).onChange(async (value) => {
+        plugin.settings.codebuddyPath = value.trim();
+        plugin.api.setCodebuddyPath(plugin.settings.codebuddyPath);
+        await plugin.saveSettings();
+      });
+    }).addButton((btn) => btn.setButtonText(t("settings.autoDetect")).setTooltip(t("settings.pathClearTooltip")).onClick(async () => {
+      plugin.settings.codebuddyPath = "";
+      plugin.api.setCodebuddyPath("");
+      pathText.setValue("");
       await plugin.saveSettings();
+      new import_obsidian3.Notice(t("settings.pathCleared"));
     }));
     new import_obsidian3.Setting(containerEl).setName(t("settings.nodeName")).setDesc(t("settings.nodeDesc")).addText((text) => text.setPlaceholder(t("settings.autoDetect")).setValue(plugin.settings.nodePath).onChange(async (value) => {
       plugin.settings.nodePath = value;

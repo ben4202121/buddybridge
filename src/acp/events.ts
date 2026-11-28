@@ -74,6 +74,36 @@ export function extractUsage(update: Record<string, unknown>): UsageInfo | undef
 }
 
 /**
+ * 解析 session/prompt 的失败结果（ACP 实测 2026-11-26，登录过期场景）。
+ * 请求本身正常 resolve，但 `stopReason='refusal'`，`_meta['codebuddy.ai/errorMessage']`
+ * 是一段 JSON **字符串**：
+ *   {"code":-32000,"message":"Authentication required","data":{"statusCode":401,
+ *    "details":"401 Authentication required. Please use /login ...","category":"auth"}}
+ * manager 以前把它当 done → 无正文 → 聊天只显示「无响应」。返回可读错误文本；非失败返回 null。
+ */
+export function parsePromptFailure(result: unknown): string | null {
+    if (!isObject(result)) return null;
+    const meta = isObject(result._meta) ? result._meta : null;
+    const raw = getString(meta ?? {}, 'codebuddy.ai/errorMessage');
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw) as unknown;
+            if (isObject(parsed)) {
+                const data = isObject(parsed.data) ? parsed.data : null;
+                const detail = getString(data ?? {}, 'details')
+                    || getString(parsed, 'message');
+                if (detail) return detail;
+            }
+        } catch { /* 非 JSON：原样返回 */ }
+        return raw;
+    }
+    if (getString(result, 'stopReason') === 'refusal') {
+        return '模型拒绝了本次请求（可能是登录失效、模型不可用或内容受限）';
+    }
+    return null;
+}
+
+/**
  * ACP 通知的 `params.update` → StreamChunk 主映射。
  * 返回 null 表示该事件不产出内容（良性元数据 / 未知类型，静默不报警）。
  */

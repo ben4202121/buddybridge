@@ -10,7 +10,7 @@
 //   写回（done chunk 携带 acpSessionId），`--print` 下仍是 CLI `--session-id`。
 
 import { AcpConnection } from './transport';
-import { mapAcpEvent, parseToolCall } from './events';
+import { mapAcpEvent, parseToolCall, parsePromptFailure } from './events';
 import type { StreamChunk } from '../api';
 import { getErrorMessage, getString, isObject } from '../types';
 
@@ -45,6 +45,8 @@ export interface AcpSessionManagerOptions {
     model?: string;
     /** 轮级请求超时（毫秒，沿用插件 timeoutSeconds） */
     timeoutMs: number;
+    /** P1.4：服务端权限请求已自动 cancelled，回调工具名（供 UI 提示） */
+    onPermissionCancelled?: (toolName: string) => void;
 }
 
 export class AcpSessionManager {
@@ -92,6 +94,10 @@ export class AcpSessionManager {
         let pendingResolve: ((r: IteratorResult<StreamChunk>) => void) | null = null;
         const chunkQueue: StreamChunk[] = [];
         let terminal: StreamChunk | null = null;
+        /** prompt 已返回：事件队列清空后主循环据此收尾（终态 chunk 可能已直接交付） */
+        let finished = false;
+        /** 是否已交付过 done（session_end 先到时不重复交付） */
+        let doneEmitted = false;
         const seenToolIds = new Set<string>();
 
         const handle = await this.ensureHandle(sessionId, vaultPath);
@@ -126,10 +132,10 @@ export class AcpSessionManager {
         const timeoutSeconds = Math.max(1, Math.round(this.options.timeoutMs / 1000));
         let timer: ReturnType<typeof setTimeout> | null = null;
         const armIdleTimer = () => {
-            if (terminal) return;
+            if (terminal || finished) return;
             if (timer) clearTimeout(timer);
             timer = setTimeout(() => {
-                if (terminal) return;
+                if (terminal || finished) return;
                 if (handle.conn && acpUuid) handle.conn.notify('session/cancel', { sessionId: acpUuid });
                 const errChunk: StreamChunk = {
                     type: 'error',
@@ -148,6 +154,7 @@ export class AcpSessionManager {
         // 事件 → chunk 分发（映射 + 工具卡按 toolCallId 去重）。
         const enqueue = (chunk: StreamChunk) => {
             if (cancelled || terminal) return;
+            if (chunk.type === 'done') doneEmitted = true;
             armIdleTimer(); // 有事件产出即活跃，重置空闲计时
             if (pendingResolve) {
                 pendingResolve({ value: chunk, done: false });
@@ -168,9 +175,9 @@ export class AcpSessionManager {
                 }
                 const chunk = mapAcpEvent(update);
                 if (chunk) {
-                    // 新会话轮内所有 done chunk 都带 acpSessionId：session_end 会先于
-                    // session/prompt 的 result 抵达，消费者拿到的最后一个 done 是 session_end
-                    // 派生的，写回条件必须对它生效（否则 acpSessionId 永不落账）。
+                    // 新会话轮内所有 done chunk 都带 acpSessionId（消费者据此写回 Conversation.sessionId）。
+                    // 注意：CLI 2.172 实测**不一定发 session_end**，所以真正的 done 也可能来自
+                    // session/prompt 的 result（见下方 p.then 的终态交付）。
                     if (isNewSession && chunk.type === 'done') {
                         chunk.acpSessionId = acpUuid;
                     }
@@ -190,22 +197,40 @@ export class AcpSessionManager {
                 sessionId: acpUuid,
                 prompt: [{ type: 'text', text }],
             });
-            p.then(() => {
-                const done: StreamChunk = {
-                    type: 'done',
-                    content: '',
-                    ...(isNewSession && acpUuid ? { acpSessionId: acpUuid } : {}),
-                };
+            p.then((res: unknown) => {
+                // 失败结果（登录过期实测：stopReason='refusal' + _meta errorMessage 401）：
+                // 不能当 done——否则没有任何正文，聊天只能显示「无响应」。转成错误卡，
+                // 由 chat 的登录失效识别给出「重新登录」引导。
+                const failure = parsePromptFailure(res);
+                const final: StreamChunk = failure
+                    ? { type: 'error', content: failure }
+                    : {
+                        type: 'done',
+                        content: '',
+                        ...(isNewSession && acpUuid ? { acpSessionId: acpUuid } : {}),
+                    };
+                finished = true;
+                // session_end 已经交付过 done → 不重复交付，直接收尾
+                if (final.type === 'done' && doneEmitted) {
+                    if (pendingResolve) {
+                        pendingResolve({ value: undefined, done: true });
+                        pendingResolve = null;
+                    }
+                    return;
+                }
                 if (pendingResolve) {
-                    pendingResolve({ value: done, done: true });
+                    // 以「非终止」方式交付终态 chunk：消费者必须真正看到它（acpSessionId 写回依赖），
+                    // 主循环随后由 finished 收尾。
+                    pendingResolve({ value: final, done: false });
                     pendingResolve = null;
                 } else {
-                    terminal = done;
+                    terminal = final;
                 }
             }).catch((e: unknown) => {
                 const errChunk: StreamChunk = { type: 'error', content: getErrorMessage(e) };
+                finished = true;
                 if (pendingResolve) {
-                    pendingResolve({ value: errChunk, done: true });
+                    pendingResolve({ value: errChunk, done: false });
                     pendingResolve = null;
                 } else {
                     terminal = errChunk;
@@ -222,13 +247,18 @@ export class AcpSessionManager {
                 }
                 if (terminal) {
                     clearTimeout(timer);
-                    if (terminal.type === 'error') yield terminal;
+                    yield terminal;
+                    break;
+                }
+                if (finished) {
+                    clearTimeout(timer);
                     break;
                 }
                 const next = await new Promise<IteratorResult<StreamChunk>>((r) => {
                     pendingResolve = r;
                 });
                 if (next.done) {
+                    // 取消（done:true，无 chunk）或超时错误（err chunk）收尾
                     if (next.value?.type === 'error') yield next.value;
                     break;
                 }
@@ -364,6 +394,10 @@ export class AcpSessionManager {
             onExit: () => {
                 // 仅当退出的仍是当前连接时置空（避免旧连接 exit 误伤已被替换的新连接）
                 if (handle.conn === conn) handle.conn = null;
+            },
+            onPermissionRequest: (toolName: string) => {
+                // P1：自动 cancelled（transport 已应答），这里只把工具名抛给 UI 提示
+                this.options.onPermissionCancelled?.(toolName);
             },
         });
         return conn;

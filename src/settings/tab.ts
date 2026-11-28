@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Notice, DropdownComponent } from 'obsidian';
+import { App, PluginSettingTab, Setting, Notice, DropdownComponent, TextComponent } from 'obsidian';
 import type BuddyBridgePlugin from '../main';
 import { DEFAULT_SETTINGS, FONT_SIZE_MIN, FONT_SIZE_MAX, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX, getErrorMessage } from '../types';
 import { parseExport, downloadJSONFile, pickAndReadJSONFile } from '../io';
@@ -26,16 +26,30 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
         // ==================== 连接配置 ====================
         new Setting(containerEl).setName(t('tab.heading.connection')).setHeading();
 
+        let pathText: TextComponent;
         new Setting(containerEl)
             .setName(t('settings.pathName'))
             .setDesc(t('settings.pathDesc'))
-            .addText(text => text
-                .setPlaceholder(t('settings.pathPlaceholder'))
-                .setValue(plugin.settings.codebuddyPath)
-                .onChange(async (value) => {
-                    plugin.settings.codebuddyPath = value;
-                    plugin.api.setCodebuddyPath(value);
+            .addText(text => {
+                pathText = text;
+                text.setPlaceholder(t('settings.pathPlaceholder'))
+                    .setValue(plugin.settings.codebuddyPath)
+                    .onChange(async (value) => {
+                        // 只填空白等价于留空（自动检测），避免「一个空格」把自动探测卡死
+                        plugin.settings.codebuddyPath = value.trim();
+                        plugin.api.setCodebuddyPath(plugin.settings.codebuddyPath);
+                        await plugin.saveSettings();
+                    });
+            })
+            .addButton(btn => btn
+                .setButtonText(t('settings.autoDetect'))
+                .setTooltip(t('settings.pathClearTooltip'))
+                .onClick(async () => {
+                    plugin.settings.codebuddyPath = '';
+                    plugin.api.setCodebuddyPath('');
+                    pathText.setValue('');
                     await plugin.saveSettings();
+                    new Notice(t('settings.pathCleared'));
                 }));
 
         new Setting(containerEl)
