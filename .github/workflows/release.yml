@@ -39,11 +39,19 @@ jobs:
       - name: Production build
         run: node esbuild.config.mjs production
 
+      - name: Verify release notes
+        run: |
+          NOTES="release-notes/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$NOTES" ]; then
+            echo "::error::Missing release notes: $NOTES (create it before tagging)"
+            exit 1
+          fi
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes/${{ github.ref_name }}.md
           files: |
             main.js
             manifest.json
             styles.css
-          generate_release_notes: true
