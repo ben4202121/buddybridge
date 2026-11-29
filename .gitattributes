@@ -1,0 +1,10 @@
+# 统一换行：仓库内源码/文档一律 LF，避免 Windows 编辑引入 CRLF 造成整文件 diff
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
