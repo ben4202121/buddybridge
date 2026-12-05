@@ -1,11 +1,17 @@
-import { AcpConnection, INIT_MAX_ATTEMPTS } from '../../src/acp/transport';
+import { AcpConnection, INIT_MAX_ATTEMPTS, type AcpPermissionRequest, type AcpPermissionResponder } from '../../src/acp/transport';
 import { createFakeAcp, sessionUpdate } from './fake-server';
 
 // 假服务端每次 spawn 返回全新假进程；测试把 process.platform 假成 linux，
 // 让 killProc 走 proc.kill()（避免 Windows 分支 spawn taskkill 污染假服务端）。
 const ORIG_PLATFORM = process.platform;
 
-function makeConn(handlers: { onUpdate?: (u: unknown) => void; onExit?: (c: number | null, e: string) => void; model?: string; onPermissionRequest?: (n: string) => void } = {}) {
+function makeConn(handlers: {
+    onUpdate?: (u: unknown) => void;
+    onExit?: (c: number | null, e: string) => void;
+    model?: string;
+    onPermissionRequest?: (req: AcpPermissionRequest, respond: AcpPermissionResponder) => void;
+    permissionTimeoutMs?: number;
+} = {}) {
     return new AcpConnection({
         scriptPath: 'codebuddy',
         permissionMode: 'acceptEdits',
@@ -15,6 +21,7 @@ function makeConn(handlers: { onUpdate?: (u: unknown) => void; onExit?: (c: numb
         onSessionUpdate: handlers.onUpdate ?? (() => {}),
         onExit: handlers.onExit ?? (() => {}),
         onPermissionRequest: handlers.onPermissionRequest,
+        permissionTimeoutMs: handlers.permissionTimeoutMs,
     });
 }
 
@@ -320,15 +327,22 @@ describe('AcpConnection 请求 / 通知', () => {
 
 // P1.4：服务端 → 客户端请求必须应答，否则 CLI 会一直等待（旧实现直接丢弃）。
 describe('AcpConnection 服务端请求应答（P1.4）', () => {
-    it('session/request_permission → 立即回 cancelled（JSON-RPC result，不是 error），并回调工具名', async () => {
+    it('session/request_permission → 交给 handler；respond(null) → cancelled（JSON-RPC result）', async () => {
         let calledWith: string | null = null;
+        let seen: AcpPermissionRequest | null = null;
         const { server } = createFakeAcp({
             onRequest: (req, respond) => {
                 if (req.method === 'initialize') respond({ protocolVersion: 1 });
             },
         });
         try {
-            const conn = makeConn({ onPermissionRequest: (n) => { calledWith = n; } });
+            const conn = makeConn({
+                onPermissionRequest: (req, respond) => {
+                    seen = req;
+                    calledWith = req.toolName;
+                    respond(null);
+                },
+            });
             await conn.start();
             server.emit({
                 jsonrpc: '2.0',
@@ -341,7 +355,7 @@ describe('AcpConnection 服务端请求应答（P1.4）', () => {
                         { kind: 'allow_once', name: 'Allow', optionId: 'allow' },
                         { kind: 'reject_once', name: 'Reject', optionId: 'reject' },
                     ],
-                    toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                    toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' }, rawInput: { command: 'ls' } },
                 },
             });
             await sleep(20);
@@ -352,6 +366,70 @@ describe('AcpConnection 服务端请求应答（P1.4）', () => {
                 result: { outcome: { outcome: 'cancelled' } },
             });
             expect(calledWith).toBe('Bash');
+            expect(seen?.options.map((o) => o.optionId)).toEqual(['allow_always', 'allow', 'reject']);
+            expect(seen?.toolCallId).toBe('t1');
+        } finally {
+            server.restore();
+        }
+    });
+
+    it('交互审批选择 optionId → 回 selected（P3a）', async () => {
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+            },
+        });
+        try {
+            const conn = makeConn({ onPermissionRequest: (_req, respond) => respond('allow') });
+            await conn.start();
+            server.emit({
+                jsonrpc: '2.0',
+                id: 7,
+                method: 'session/request_permission',
+                params: {
+                    sessionId: 's',
+                    options: [{ kind: 'allow_once', name: 'Allow', optionId: 'allow' }],
+                    toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                },
+            });
+            await sleep(20);
+            const resp = server.requests.find((r) => r.id === 7);
+            expect(resp).toMatchObject({
+                jsonrpc: '2.0',
+                id: 7,
+                result: { outcome: { outcome: 'selected', optionId: 'allow' } },
+            });
+        } finally {
+            server.restore();
+        }
+    });
+
+    it('handler 未响应 → 超时自动 cancelled（防 UI 卡死）', async () => {
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+            },
+        });
+        try {
+            const conn = makeConn({ permissionTimeoutMs: 30, onPermissionRequest: () => { /* 故意不响应 */ } });
+            await conn.start();
+            server.emit({
+                jsonrpc: '2.0',
+                id: 8,
+                method: 'session/request_permission',
+                params: {
+                    sessionId: 's',
+                    options: [{ kind: 'allow_once', name: 'Allow', optionId: 'allow' }],
+                    toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                },
+            });
+            await sleep(80);
+            const resp = server.requests.find((r) => r.id === 8);
+            expect(resp).toMatchObject({
+                jsonrpc: '2.0',
+                id: 8,
+                result: { outcome: { outcome: 'cancelled' } },
+            });
         } finally {
             server.restore();
         }

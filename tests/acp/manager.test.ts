@@ -675,3 +675,57 @@ describe('AcpSessionManager P4 目录回调与单独拉取', () => {
         }
     });
 });
+
+// P3a：交互审批通道（管理器把 session/request_permission 转给上层）
+describe('AcpSessionManager P3a 审批通道', () => {
+    it('设置 onPermissionRequest → 请求转发，并按选择回 selected', async () => {
+        let seen: any = null;
+        const { server } = createFakeAcp({
+            onRequest: (req, respond, emit) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: 'acp-perm-2' });
+                        return;
+                    case 'session/prompt':
+                        emit({
+                            jsonrpc: '2.0',
+                            id: 3,
+                            method: 'session/request_permission',
+                            params: {
+                                sessionId: 'acp-perm-2',
+                                options: [{ kind: 'allow_once', name: 'Allow', optionId: 'allow' }],
+                                toolCall: { toolCallId: 't1', title: 'Bash', _meta: { 'codebuddy.ai/toolName': 'Bash' } },
+                            },
+                        });
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'default',
+            timeoutMs: 500,
+            onPermissionRequest: (req, respond) => {
+                seen = req;
+                respond('allow');
+            },
+        });
+        try {
+            await drain(manager.sendMessage('sess-perm2', 'hi'));
+            expect(seen?.toolName).toBe('Bash');
+            const resp = server.requests.find((r) => r.id === 3 && r.method === undefined);
+            expect(resp).toMatchObject({
+                jsonrpc: '2.0',
+                id: 3,
+                result: { outcome: { outcome: 'selected', optionId: 'allow' } },
+            });
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});

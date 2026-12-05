@@ -25,6 +25,28 @@ interface PendingRequest {
     timer: ReturnType<typeof setTimeout>;
 }
 
+export interface AcpPermissionOption {
+    optionId: string;
+    kind: string;
+    name: string;
+}
+
+/** session/request_permission 的可读形态（P3a）：交给上层做交互审批。 */
+export interface AcpPermissionRequest {
+    sessionId: string;
+    toolName: string;
+    toolCallId: string;
+    title: string;
+    rawInput: unknown;
+    options: AcpPermissionOption[];
+}
+
+/** 审批应答：传 optionId 选择；传 null 取消。可重复调用，只有第一次生效。 */
+export type AcpPermissionResponder = (optionId: string | null) => void;
+
+/** 审批请求无应答时的兜底超时（防 UI 卡死）。 */
+export const PERMISSION_TIMEOUT_MS = 60_000;
+
 export interface AcpConnectionOptions {
     /** 解析后的 codebuddy 可执行路径 */
     scriptPath: string;
@@ -43,10 +65,13 @@ export interface AcpConnectionOptions {
     /** 进程退出回调（用于 manager 标记 stale 与自愈） */
     onExit?: (code: number | null, errOut: string) => void;
     /**
-     * 服务端 → 客户端权限请求回调（P1.4）。当前一律自动回 cancelled（防卡死），
-     * 回调只用于向用户提示；P3 再升级为交互审批卡。
+     * 服务端 → 客户端权限请求（P3a）：交给上层决定是否交互审批。
+     * respond(optionId) 选择；respond(null) 取消。未提供 handler 时自动取消（P1 行为）；
+     * 超时未响应也会自动取消（PERMISSION_TIMEOUT_MS）。
      */
-    onPermissionRequest?: (toolName: string) => void;
+    onPermissionRequest?: (request: AcpPermissionRequest, respond: AcpPermissionResponder) => void;
+    /** 审批应答超时（毫秒，默认 PERMISSION_TIMEOUT_MS；测试可缩短） */
+    permissionTimeoutMs?: number;
 }
 
 export class AcpConnection {
@@ -189,9 +214,21 @@ export class AcpConnection {
      */
     private handleServerRequest(id: number | string, method: string, params: unknown): void {
         if (method === 'session/request_permission') {
-            const toolName = extractPermissionToolName(params);
-            this.writeMessage({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } });
-            this.options.onPermissionRequest?.(toolName);
+            // P3a：把请求交给上层（交互审批）；没有 handler 或超时未响应 → cancelled（P1 防卡死）。
+            const request = parsePermissionRequest(params);
+            const respond = this.createPermissionResponder(id);
+            const handler = this.options.onPermissionRequest;
+            if (!handler) {
+                respond(null);
+                return;
+            }
+            try {
+                handler(request, respond);
+            } catch (e) {
+                // UI/上层处理异常：兜底取消，绝不把异常抛进 stdout 解析循环
+                console.warn('[BB] 权限请求处理异常，已自动取消:', e);
+                respond(null);
+            }
             return;
         }
         this.writeMessage({
@@ -199,6 +236,24 @@ export class AcpConnection {
             id,
             error: { code: -32601, message: `Method not found: ${method}` },
         });
+    }
+
+    /** 生成幂等的审批应答器：只写一次 JSON-RPC result，并清理超时定时器。 */
+    private createPermissionResponder(id: number | string): AcpPermissionResponder {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const finish: AcpPermissionResponder = (optionId) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            const result = optionId
+                ? { outcome: { outcome: 'selected', optionId } }
+                : { outcome: { outcome: 'cancelled' } };
+            this.writeMessage({ jsonrpc: '2.0', id, result });
+        };
+        timer = setTimeout(() => finish(null), this.options.permissionTimeoutMs ?? PERMISSION_TIMEOUT_MS);
+        timer.unref?.();
+        return finish;
     }
 
     private writeMessage(message: unknown): void {
@@ -326,14 +381,31 @@ function extractErrorDetail(error: unknown): string {
     return typeof error === 'string' ? error : 'ACP 请求失败';
 }
 
-/** 从 session/request_permission 的 params 里取工具名（供 UI 提示）。 */
-function extractPermissionToolName(params: unknown): string {
-    if (!isObject(params)) return 'tool';
-    const toolCall = isObject(params.toolCall) ? params.toolCall : null;
-    if (!toolCall) return 'tool';
-    const meta = isObject(toolCall._meta) ? toolCall._meta : null;
-    const toolName = meta ? getString(meta, 'codebuddy.ai/toolName') : undefined;
-    return toolName || getString(toolCall, 'title') || 'tool';
+/** 从 session/request_permission 的 params 构造可读请求（P3a）。 */
+function parsePermissionRequest(params: unknown): AcpPermissionRequest {
+    const p = isObject(params) ? params : {};
+    const toolCall = isObject(p.toolCall) ? p.toolCall : null;
+    const meta = toolCall && isObject(toolCall._meta) ? toolCall._meta : null;
+    const options: AcpPermissionOption[] = Array.isArray(p.options)
+        ? p.options
+            .filter(isObject)
+            .map((o) => ({
+                optionId: getString(o, 'optionId') ?? '',
+                kind: getString(o, 'kind') ?? '',
+                name: getString(o, 'name') ?? '',
+            }))
+            .filter((o) => o.optionId.length > 0)
+        : [];
+    const title = toolCall ? (getString(toolCall, 'title') ?? '') : '';
+    const toolName = (meta ? getString(meta, 'codebuddy.ai/toolName') : undefined) || title || 'tool';
+    return {
+        sessionId: getString(p, 'sessionId') ?? '',
+        toolName,
+        toolCallId: toolCall ? (getString(toolCall, 'toolCallId') ?? '') : '',
+        title,
+        rawInput: toolCall ? toolCall.rawInput : undefined,
+        options,
+    };
 }
 
 function sleep(ms: number): Promise<void> {

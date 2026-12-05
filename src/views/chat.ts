@@ -404,6 +404,8 @@ export class BuddyBridgeChatView extends ItemView {
 
     async onClose() {
         this.api.onPermissionCancelled = null;
+        // P3a：审批通道由 UI 持有；关闭面板时一并注销（P3b 会在这里清理卡片状态）
+        this.api.onPermissionRequest = null;
         this.stopInitPolling();
         this.markdownComponent.unload();
     }

@@ -9,7 +9,7 @@
 // - `Conversation.sessionId` 语义复用：ACP 模式下由 `session/new` 返回的真实 UUID
 //   写回（done chunk 携带 acpSessionId），`--print` 下仍是 CLI `--session-id`。
 
-import { AcpConnection } from './transport';
+import { AcpConnection, type AcpPermissionRequest, type AcpPermissionResponder } from './transport';
 import { mapAcpEvent, parseToolCall, parsePromptFailure, extractModelCatalogFromSession, extractModelCatalogFromConfigUpdate } from './events';
 import type { StreamChunk } from '../api';
 import type { ModelInfo } from '../models';
@@ -48,6 +48,13 @@ export interface AcpSessionManagerOptions {
     timeoutMs: number;
     /** P1.4：服务端权限请求已自动 cancelled，回调工具名（供 UI 提示） */
     onPermissionCancelled?: (toolName: string) => void;
+    /**
+     * P3a：交互审批通道。收到 session/request_permission 时调用；
+     * 未提供时保持 P1 行为（自动取消 + onPermissionCancelled 提示）。
+     */
+    onPermissionRequest?: (request: AcpPermissionRequest, respond: AcpPermissionResponder) => void;
+    /** P3a：审批应答超时（毫秒，默认见 transport.PERMISSION_TIMEOUT_MS） */
+    permissionTimeoutMs?: number;
     /** P4：收到实时模型目录（session/new 或 config_option_update）时回调 */
     onModelCatalog?: (models: ModelInfo[]) => void;
 }
@@ -419,10 +426,16 @@ export class AcpSessionManager {
                 // 仅当退出的仍是当前连接时置空（避免旧连接 exit 误伤已被替换的新连接）
                 if (handle.conn === conn) handle.conn = null;
             },
-            onPermissionRequest: (toolName: string) => {
-                // P1：自动 cancelled（transport 已应答），这里只把工具名抛给 UI 提示
-                this.options.onPermissionCancelled?.(toolName);
+            onPermissionRequest: (request: AcpPermissionRequest, respond: AcpPermissionResponder) => {
+                if (this.options.onPermissionRequest) {
+                    this.options.onPermissionRequest(request, respond);
+                    return;
+                }
+                // P3a 默认（无 UI）：保持 P1 行为——立即取消并提示
+                respond(null);
+                this.options.onPermissionCancelled?.(request.toolName);
             },
+            permissionTimeoutMs: this.options.permissionTimeoutMs,
         });
         return conn;
     }

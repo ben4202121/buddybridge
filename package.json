@@ -8,6 +8,8 @@
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "test": "jest --coverage",
     "test:watch": "jest --watch",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:real": "node scripts/smoke.mjs --real",
     "version": "node version-bump.mjs && git add manifest.json versions.json"
   },
   "keywords": [

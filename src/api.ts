@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { getErrorMessage, getNumber, getString, isObject } from './types';
 import { AcpSessionManager } from './acp/manager';
+import type { AcpPermissionRequest, AcpPermissionResponder } from './acp/transport';
 import { isAuthFailureMessage, isAuthFailureText } from './chat/auth';
 import type { ModelInfo } from './models';
 
@@ -630,6 +631,12 @@ export class BuddyBridgeAPI {
      */
     onPermissionCancelled: ((toolName: string) => void) | null = null;
 
+    /**
+     * P3a：交互审批通道（P3b 接 UI）。未设置时保持 P1 行为：立即取消 + onPermissionCancelled 提示。
+     * 在调用时检查，允许 UI 在 manager 创建后再注册。
+     */
+    onPermissionRequest: ((request: AcpPermissionRequest, respond: AcpPermissionResponder) => void) | null = null;
+
     /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
     onModelCatalog: ((models: ModelInfo[]) => void) | null = null;
 
@@ -737,6 +744,15 @@ export class BuddyBridgeAPI {
                     timeoutMs: this.timeout,
                     onPermissionCancelled: (toolName: string) => {
                         this.onPermissionCancelled?.(toolName);
+                    },
+                    onPermissionRequest: (request: AcpPermissionRequest, respond: AcpPermissionResponder) => {
+                        if (this.onPermissionRequest) {
+                            this.onPermissionRequest(request, respond);
+                            return;
+                        }
+                        // P3a：无 UI 处理器 → 保持 P1 行为（自动取消 + 提示）
+                        respond(null);
+                        this.onPermissionCancelled?.(request.toolName);
                     },
                     onModelCatalog: (models: ModelInfo[]) => {
                         this.onModelCatalog?.(models);

@@ -315,6 +315,7 @@ var import_child_process = require("child_process");
 var INIT_TIMEOUT_MS = 1e4;
 var INIT_MAX_ATTEMPTS = 3;
 var INIT_RETRY_DELAYS_MS = [1e3, 2e3, 4e3];
+var PERMISSION_TIMEOUT_MS = 6e4;
 var AcpConnection = class {
   constructor(options) {
     this.proc = null;
@@ -435,11 +436,20 @@ var AcpConnection = class {
    * - 其他未知方法 → JSON-RPC -32601，避免对端悬挂等待。
    */
   handleServerRequest(id, method, params) {
-    var _a, _b;
     if (method === "session/request_permission") {
-      const toolName = extractPermissionToolName(params);
-      this.writeMessage({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      (_b = (_a = this.options).onPermissionRequest) == null ? void 0 : _b.call(_a, toolName);
+      const request = parsePermissionRequest(params);
+      const respond = this.createPermissionResponder(id);
+      const handler = this.options.onPermissionRequest;
+      if (!handler) {
+        respond(null);
+        return;
+      }
+      try {
+        handler(request, respond);
+      } catch (e) {
+        console.warn("[BB] \u6743\u9650\u8BF7\u6C42\u5904\u7406\u5F02\u5E38\uFF0C\u5DF2\u81EA\u52A8\u53D6\u6D88:", e);
+        respond(null);
+      }
       return;
     }
     this.writeMessage({
@@ -447,6 +457,24 @@ var AcpConnection = class {
       id,
       error: { code: -32601, message: `Method not found: ${method}` }
     });
+  }
+  /** 生成幂等的审批应答器：只写一次 JSON-RPC result，并清理超时定时器。 */
+  createPermissionResponder(id) {
+    var _a, _b;
+    let settled = false;
+    let timer = null;
+    const finish = (optionId) => {
+      if (settled)
+        return;
+      settled = true;
+      if (timer)
+        clearTimeout(timer);
+      const result = optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
+      this.writeMessage({ jsonrpc: "2.0", id, result });
+    };
+    timer = setTimeout(() => finish(null), (_a = this.options.permissionTimeoutMs) != null ? _a : PERMISSION_TIMEOUT_MS);
+    (_b = timer.unref) == null ? void 0 : _b.call(timer);
+    return finish;
   }
   writeMessage(message) {
     var _a, _b;
@@ -570,15 +598,29 @@ function extractErrorDetail(error) {
   }
   return typeof error === "string" ? error : "ACP \u8BF7\u6C42\u5931\u8D25";
 }
-function extractPermissionToolName(params) {
-  if (!isObject(params))
-    return "tool";
-  const toolCall = isObject(params.toolCall) ? params.toolCall : null;
-  if (!toolCall)
-    return "tool";
-  const meta = isObject(toolCall._meta) ? toolCall._meta : null;
-  const toolName = meta ? getString(meta, "codebuddy.ai/toolName") : void 0;
-  return toolName || getString(toolCall, "title") || "tool";
+function parsePermissionRequest(params) {
+  var _a, _b, _c;
+  const p = isObject(params) ? params : {};
+  const toolCall = isObject(p.toolCall) ? p.toolCall : null;
+  const meta = toolCall && isObject(toolCall._meta) ? toolCall._meta : null;
+  const options = Array.isArray(p.options) ? p.options.filter(isObject).map((o) => {
+    var _a2, _b2, _c2;
+    return {
+      optionId: (_a2 = getString(o, "optionId")) != null ? _a2 : "",
+      kind: (_b2 = getString(o, "kind")) != null ? _b2 : "",
+      name: (_c2 = getString(o, "name")) != null ? _c2 : ""
+    };
+  }).filter((o) => o.optionId.length > 0) : [];
+  const title = toolCall ? (_a = getString(toolCall, "title")) != null ? _a : "" : "";
+  const toolName = (meta ? getString(meta, "codebuddy.ai/toolName") : void 0) || title || "tool";
+  return {
+    sessionId: (_b = getString(p, "sessionId")) != null ? _b : "",
+    toolName,
+    toolCallId: toolCall ? (_c = getString(toolCall, "toolCallId")) != null ? _c : "" : "",
+    title,
+    rawInput: toolCall ? toolCall.rawInput : void 0,
+    options
+  };
 }
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -1046,10 +1088,16 @@ var AcpSessionManager = class {
         if (handle.conn === conn)
           handle.conn = null;
       },
-      onPermissionRequest: (toolName) => {
+      onPermissionRequest: (request, respond) => {
         var _a, _b;
-        (_b = (_a = this.options).onPermissionCancelled) == null ? void 0 : _b.call(_a, toolName);
-      }
+        if (this.options.onPermissionRequest) {
+          this.options.onPermissionRequest(request, respond);
+          return;
+        }
+        respond(null);
+        (_b = (_a = this.options).onPermissionCancelled) == null ? void 0 : _b.call(_a, request.toolName);
+      },
+      permissionTimeoutMs: this.options.permissionTimeoutMs
     });
     return conn;
   }
@@ -1578,6 +1626,11 @@ var BuddyBridgeAPI = class {
      * （完整审批卡在 P3；print 模式不经过此回调。）
      */
     this.onPermissionCancelled = null;
+    /**
+     * P3a：交互审批通道（P3b 接 UI）。未设置时保持 P1 行为：立即取消 + onPermissionCancelled 提示。
+     * 在调用时检查，允许 UI 在 manager 创建后再注册。
+     */
+    this.onPermissionRequest = null;
     /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
     this.onModelCatalog = null;
     this.timeout = timeout;
@@ -1691,6 +1744,15 @@ var BuddyBridgeAPI = class {
           onPermissionCancelled: (toolName) => {
             var _a2;
             (_a2 = this.onPermissionCancelled) == null ? void 0 : _a2.call(this, toolName);
+          },
+          onPermissionRequest: (request, respond) => {
+            var _a2;
+            if (this.onPermissionRequest) {
+              this.onPermissionRequest(request, respond);
+              return;
+            }
+            respond(null);
+            (_a2 = this.onPermissionCancelled) == null ? void 0 : _a2.call(this, request.toolName);
           },
           onModelCatalog: (models) => {
             var _a2;
@@ -3540,6 +3602,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   }
   async onClose() {
     this.api.onPermissionCancelled = null;
+    this.api.onPermissionRequest = null;
     this.stopInitPolling();
     this.markdownComponent.unload();
   }
