@@ -1,13 +1,12 @@
-// ==================== 模型目录（v2.6.0 模型切换） ====================
+// ==================== 模型目录（v2.6.0 模型切换 / v2.9.0 P4 实时目录）====================
 //
-// CodeBuddy CLI 的 `--model <id>` 是进程级启动参数（print 和 ACP 通用），
-// 但本地并无统一的「模型清单 + 积分」接口。模型目录来自 CLI 本地配置
-// `~/.codebuddy/local_storage/entry_*.info`：data.models[] 带每个模型的
-// name / credits（如 "x0.00 credits" = 免费），data.agents[0].models 是
-// 当前 agent 可用的模型 id 列表。
+// 目录来源（优先级）：
+//   1. ACP 握手/配置更新（P4）：`session/new` 的 `models.availableModels` +
+//      `config_option_update` 的 model options —— 当前账号的实时清单，含 credits；
+//   2. CLI 本地配置 `~/.codebuddy/local_storage/entry_*.info`（旧路径，可能过时）；
+//   3. 静态内置清单（无免费标注）。
 //
-// 本模块只做「读配置 → 模型目录（含免费标注）」，纯 UI 辅助数据，不参与 spawn。
-// 读取失败回退静态内置 15 个模型 id（无免费标注——"暂时免费"会变，硬编码会过时）。
+// 本模块只做「数据归一化 + 本地兜底读取」，不参与 spawn。
 
 import { homedir } from 'os';
 import { join } from 'path';
@@ -16,8 +15,14 @@ import { readFile, readdir } from 'fs/promises';
 export interface ModelInfo {
     id: string;
     name: string;
-    /** 免费（credits 为 x0.00；静态回退时一律 false，不硬编码） */
+    /** 免费（credits 为 0；静态回退时一律 false，不硬编码） */
     free: boolean;
+    /** credits 数值（x0.00 → 0；缺失/不可解析 → 不写此字段） */
+    credits?: number;
+    /** 上下文窗口（token），来自 ACP `_meta.maxInputTokens` */
+    maxInputTokens?: number;
+    /** 数据来源：acp=实时握手/配置；local=CLI 本地缓存；static=内置回退 */
+    source?: 'acp' | 'local' | 'static';
 }
 
 /** 静态回退模型清单（与 CLI help `--model` 内嵌列表一致，2026-09 实测）。 */
@@ -101,8 +106,14 @@ async function parseCatalogFile(filePath: string): Promise<ModelInfo[] | null> {
 
     const out: ModelInfo[] = agentIds.map((id) => {
         const info = meta.get(id);
-        const free = parseCredits(info?.credits) === 0;
-        return { id, name: info?.name || id, free };
+        const credits = parseCredits(info?.credits);
+        return {
+            id,
+            name: info?.name || id,
+            free: credits === 0,
+            ...(credits !== undefined ? { credits } : {}),
+            source: 'local' as const,
+        };
     });
     return out.length > 0 ? out : null;
 }
@@ -128,8 +139,46 @@ export function modelDisplayName(model: string, catalog: ModelInfo[]): { name: s
     return info ? { name: info.name || info.id, free: info.free } : { name: model, free: false };
 }
 
+/**
+ * 归一化模型目录（P4）：接受 ACP/设置持久化里的任意数组，过滤非法项并按 id 去重。
+ * credits 可来自数值或 "x0.00 credits" 字符串；有 credits 时以它重算 free。
+ */
+export function normalizeModelCatalog(value: unknown): ModelInfo[] {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set<string>();
+    const out: ModelInfo[] = [];
+    for (const item of value) {
+        if (!isRecord(item)) continue;
+        const id = typeof item['id'] === 'string' ? item['id'].trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const rawName = typeof item['name'] === 'string' ? item['name'].trim() : '';
+        const credits = typeof item['credits'] === 'number' && Number.isFinite(item['credits'])
+            ? item['credits']
+            : parseCredits(typeof item['credits'] === 'string' ? item['credits'] : undefined);
+        const free = credits !== undefined
+            ? credits === 0
+            : item['free'] === true;
+        const maxInputTokens = typeof item['maxInputTokens'] === 'number' && item['maxInputTokens'] > 0
+            ? item['maxInputTokens']
+            : undefined;
+        const source = item['source'] === 'acp' || item['source'] === 'local' || item['source'] === 'static'
+            ? item['source']
+            : undefined;
+        out.push({
+            id,
+            name: rawName || id,
+            free,
+            ...(credits !== undefined ? { credits } : {}),
+            ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
+            ...(source !== undefined ? { source } : {}),
+        });
+    }
+    return out;
+}
+
 function staticCatalog(): ModelInfo[] {
-    return STATIC_MODEL_IDS.map((id) => ({ id, name: id, free: false }));
+    return STATIC_MODEL_IDS.map((id) => ({ id, name: id, free: false, source: 'static' as const }));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

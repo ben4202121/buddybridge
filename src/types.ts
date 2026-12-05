@@ -1,3 +1,5 @@
+import { normalizeModelCatalog, type ModelInfo } from './models';
+
 // ==================== 聊天类型 ====================
 
 /** 消息的结构化组成部分（思考 / 工具调用），用于在流式结束后仍能重建可折叠的展示块。 */
@@ -58,6 +60,10 @@ export interface BuddyBridgeSettings {
     defaultModel: string;
     /** P3 LLM Wiki：开启后把 LLM Wiki 规则注入每条消息（在 Vault 上用 /wiki-init /wiki-ingest /wiki-query /wiki-lint 管理知识库） */
     llmWikiEnabled: boolean;
+    /** P4 实时模型目录（ACP session/new / config_option_update；空 = 未获取，回退本地/静态清单） */
+    modelCatalog: ModelInfo[];
+    /** P4 实时目录更新时间（epoch ms；0 = 从未获取） */
+    modelCatalogUpdatedAt: number;
     version: number;
 }
 
@@ -77,8 +83,9 @@ export interface BuddyBridgeSettings {
  * - v11：v2.5.0 新增 transportMode（print/acp 传输方式）+ acpPermissionMode（ACP 权限模式，P1）
  * - v12：v2.6.0 新增 defaultModel（默认模型，ACP 模式生效，模型切换）
  * - v13：v2.7.0 新增 llmWikiEnabled（LLM Wiki 内置技能开关，P3）
+ * - v14：v2.9.0 新增 modelCatalog + modelCatalogUpdatedAt（P4 实时模型目录）
  */
-const CURRENT_SETTINGS_VERSION = 13;
+const CURRENT_SETTINGS_VERSION = 14;
 
 /** 聊天区字体大小范围（px），与设置页滑块联动 */
 export const FONT_SIZE_MIN = 12;
@@ -110,6 +117,8 @@ export const DEFAULT_SETTINGS: BuddyBridgeSettings = {
     acpPermissionMode: 'acceptEdits',
     defaultModel: 'auto',
     llmWikiEnabled: false,
+    modelCatalog: [],
+    modelCatalogUpdatedAt: 0,
     version: CURRENT_SETTINGS_VERSION
 };
 
@@ -187,6 +196,9 @@ export function migrateSettings(stored: unknown): BuddyBridgeSettings {
     const llmWikiEnabled = typeof stored.llmWikiEnabled === 'boolean'
         ? stored.llmWikiEnabled
         : DEFAULT_SETTINGS.llmWikiEnabled;
+    // P4 实时模型目录：归一化数组（过滤非法项/去重），缺失回落空（回退本地/静态清单）
+    const modelCatalog = normalizeModelCatalog(stored.modelCatalog);
+    const modelCatalogUpdatedAt = getNumber(stored, 'modelCatalogUpdatedAt') ?? 0;
 
     return {
         codebuddyPath: getString(stored, 'codebuddyPath') ?? DEFAULT_SETTINGS.codebuddyPath,
@@ -213,6 +225,8 @@ export function migrateSettings(stored: unknown): BuddyBridgeSettings {
         acpPermissionMode,
         defaultModel,
         llmWikiEnabled,
+        modelCatalog,
+        modelCatalogUpdatedAt,
         version: CURRENT_SETTINGS_VERSION
     };
 }

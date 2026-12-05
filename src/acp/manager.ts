@@ -10,8 +10,9 @@
 //   写回（done chunk 携带 acpSessionId），`--print` 下仍是 CLI `--session-id`。
 
 import { AcpConnection } from './transport';
-import { mapAcpEvent, parseToolCall, parsePromptFailure } from './events';
+import { mapAcpEvent, parseToolCall, parsePromptFailure, extractModelCatalogFromSession, extractModelCatalogFromConfigUpdate } from './events';
 import type { StreamChunk } from '../api';
+import type { ModelInfo } from '../models';
 import { getErrorMessage, getString, isObject } from '../types';
 
 /** 空闲回收阈值（无活跃 prompt 后多久 kill 进程） */
@@ -47,6 +48,8 @@ export interface AcpSessionManagerOptions {
     timeoutMs: number;
     /** P1.4：服务端权限请求已自动 cancelled，回调工具名（供 UI 提示） */
     onPermissionCancelled?: (toolName: string) => void;
+    /** P4：收到实时模型目录（session/new 或 config_option_update）时回调 */
+    onModelCatalog?: (models: ModelInfo[]) => void;
 }
 
 export class AcpSessionManager {
@@ -322,8 +325,9 @@ export class AcpSessionManager {
         const isUuid = /^[0-9a-fA-F-]{36}$/.test(key);
         if (isUuid) {
             try {
-                await conn.request('session/load', { sessionId: key, cwd: vaultPath ?? '', mcpServers: [] });
+                const loaded = await conn.request('session/load', { sessionId: key, cwd: vaultPath ?? '', mcpServers: [] });
                 handle.acpUuid = key;
+                this.notifyModelCatalog(extractModelCatalogFromSession(loaded));
                 return handle;
             } catch {
                 // 会话不存在 → 落到 session/new
@@ -335,15 +339,33 @@ export class AcpSessionManager {
             this.handles.delete(key);
             throw new Error('ACP 会话创建失败：未返回 sessionId');
         }
+        this.notifyModelCatalog(extractModelCatalogFromSession(res));
         handle.justCreated = true;
         return handle;
     }
 
-    /** 保证句柄的进程存活：已死 → 重生 + session/load 续接。 */
+    /** 保证句柄的进程存活：模型变更优先热切换（P4），CLI 不支持时回退重建 + session/load。 */
     private async ensureLive(handle: AcpHandle): Promise<void> {
-        // 进程存活但模型已变 → 也重建（切换即全生效），session/load 续接不丢上下文。
         const modelChanged = handle.model !== this.model;
-        if (handle.conn && handle.conn.isAlive() && !modelChanged) return;
+
+        if (handle.conn && handle.conn.isAlive()) {
+            if (!modelChanged) return;
+            // P4：优先 session/set_config_option 热切换模型，不重启进程（CLI 2.18x 实测支持）。
+            // 'auto' 不是合法 config 值（它表示「跟随 CLI 默认」），直接走重建。
+            if (this.model && this.model !== 'auto' && handle.acpUuid) {
+                try {
+                    await handle.conn.request('session/set_config_option', {
+                        sessionId: handle.acpUuid,
+                        configId: 'model',
+                        value: this.model,
+                    }, Math.min(this.options.timeoutMs, 5000));
+                    handle.model = this.model;
+                    return;
+                } catch {
+                    // 旧版本 CLI 不支持 / 请求失败 → 回退重建（保上下文）
+                }
+            }
+        }
 
         if (handle.conn) {
             handle.conn.stop();
@@ -389,6 +411,8 @@ export class AcpSessionManager {
             cwd: handle.cwd,
             timeoutMs: this.options.timeoutMs,
             onSessionUpdate: (update: unknown) => {
+                // P4：config_option_update 里带 model options（实时目录）→ 先回调，再交聊天视图
+                this.notifyModelCatalog(extractModelCatalogFromConfigUpdate(update));
                 handle.activeRound?.sink(update);
             },
             onExit: () => {
@@ -411,6 +435,43 @@ export class AcpSessionManager {
             handle.idleTimer = null;
         }, IDLE_TIMEOUT_MS);
         handle.idleTimer.unref?.();
+    }
+
+    /** 收到实时模型目录时回调（空数组不回调，避免把 UI 刷成空）。 */
+    private notifyModelCatalog(models: ModelInfo[] | null): void {
+        if (models && models.length > 0) {
+            this.options.onModelCatalog?.(models);
+        }
+    }
+
+    /**
+     * P4：单独拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
+     * 用于设置页「刷新模型列表」以及 print 模式用户获取实时清单。临时连接用完即关。
+     */
+    async fetchModelCatalog(vaultPath?: string, timeoutMs?: number): Promise<ModelInfo[] | null> {
+        const perRequestTimeout = timeoutMs ?? Math.min(this.options.timeoutMs, 15_000);
+        const conn = new AcpConnection({
+            scriptPath: this.options.scriptPath,
+            nodePath: this.options.nodePath,
+            permissionMode: this.permissionMode,
+            model: this.model,
+            cwd: vaultPath,
+            timeoutMs: perRequestTimeout,
+            onSessionUpdate: () => {},
+            onExit: () => {},
+        });
+        try {
+            await conn.start();
+            const res = await conn.request('session/new', {
+                cwd: vaultPath ?? '',
+                mcpServers: [],
+            }, perRequestTimeout);
+            const catalog = extractModelCatalogFromSession(res);
+            this.notifyModelCatalog(catalog);
+            return catalog;
+        } finally {
+            conn.stop();
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-import { mapAcpEvent, parseToolCall, extractUsage, parsePromptFailure } from '../../src/acp/events';
+import { mapAcpEvent, parseToolCall, extractUsage, parsePromptFailure, extractModelCatalogFromSession, extractModelCatalogFromConfigUpdate } from '../../src/acp/events';
 
 // fixture 形状来自真实抓包 .repro/acp_stream.jsonl（2026-09-07，codebuddy --acp default 模式）
 const msgChunk = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '目录里只有一个文件' } };
@@ -203,5 +203,64 @@ describe('parsePromptFailure 失败结果解析', () => {
         expect(parsePromptFailure({ stopReason: 'end_turn' })).toBeNull();
         expect(parsePromptFailure({})).toBeNull();
         expect(parsePromptFailure(null)).toBeNull();
+    });
+});
+
+// P4：实时模型目录提取（形状来自 2026-11-26 真实 ACP 抓包）。
+describe('extractModelCatalogFromSession（session/new → 实时目录）', () => {
+    const result = {
+        sessionId: '01a21819',
+        models: {
+            availableModels: [
+                {
+                    modelId: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits',
+                    _meta: { credits: 'x0.00 credits', maxInputTokens: 960000, supportsReasoning: true },
+                },
+                {
+                    modelId: 'hy4std', name: 'Hy4', description: 'x0.29 credits',
+                    _meta: { credits: 'x0.29 credits', maxInputTokens: 960000 },
+                },
+            ],
+        },
+    };
+
+    it('提取 modelId/name/credits/free/maxInputTokens/source', () => {
+        expect(extractModelCatalogFromSession(result)).toEqual([
+            { id: 'hy4flash-free', name: 'Hy4 flash', free: true, credits: 0, maxInputTokens: 960000, source: 'acp' },
+            { id: 'hy4std', name: 'Hy4', free: false, credits: 0.29, maxInputTokens: 960000, source: 'acp' },
+        ]);
+    });
+
+    it('缺少 models / availableModels → null', () => {
+        expect(extractModelCatalogFromSession({ sessionId: 's' })).toBeNull();
+        expect(extractModelCatalogFromSession({ models: {} })).toBeNull();
+        expect(extractModelCatalogFromSession(null)).toBeNull();
+    });
+});
+
+describe('extractModelCatalogFromConfigUpdate（config_option_update → 实时目录）', () => {
+    it('从 id=model 的 config option 提取（description 即 credits）', () => {
+        const update = {
+            sessionUpdate: 'config_option_update',
+            configOptions: [
+                { id: 'mode', options: [{ value: 'acceptEdits', name: 'Accept Edits' }] },
+                {
+                    id: 'model',
+                    options: [
+                        { value: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits' },
+                        { value: 'glm-5.4', name: 'GLM-5.4', description: 'x0.69 credits' },
+                    ],
+                },
+            ],
+        };
+        expect(extractModelCatalogFromConfigUpdate(update)).toEqual([
+            { id: 'hy4flash-free', name: 'Hy4 flash', free: true, credits: 0, source: 'acp' },
+            { id: 'glm-5.4', name: 'GLM-5.4', free: false, credits: 0.69, source: 'acp' },
+        ]);
+    });
+
+    it('非 config_option_update / 无 model 项 → null', () => {
+        expect(extractModelCatalogFromConfigUpdate({ sessionUpdate: 'session_info_update' })).toBeNull();
+        expect(extractModelCatalogFromConfigUpdate({ sessionUpdate: 'config_option_update', configOptions: [] })).toBeNull();
     });
 });

@@ -5,7 +5,7 @@ import { parseExport, downloadJSONFile, pickAndReadJSONFile } from '../io';
 import { ConfirmModal } from './confirm';
 import { t, tF } from '../i18n';
 import { detectInstalledSkills, readOfficialMarketplace, type OfficialPlugin, type InstalledSkill } from '../skills';
-import { getModelCatalog, type ModelInfo } from '../models';
+import { getModelCatalog, normalizeModelCatalog, type ModelInfo } from '../models';
 import { readCliSettings, isVaultAuthorized, applyVaultAuth } from '../auth-assist';
 
 export class BuddyBridgeSettingTab extends PluginSettingTab {
@@ -109,7 +109,7 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
                     });
             });
 
-        // 默认模型（v2.6.0 模型切换）：选项异步填充（免费模型自动识别）
+        // 默认模型（v2.6.0；v2.9.0 P4 优先实时目录）：选项异步填充（免费模型自动识别）
         new Setting(containerEl)
             .setName(t('settings.modelName'))
             .setDesc(t('settings.modelDesc'))
@@ -121,7 +121,26 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
                         await plugin.saveSettings();
                     });
                 void this.renderModelOptions(dd, plugin);
-            });
+            })
+            .addButton((btn) => btn
+                .setButtonText(t('settings.modelRefreshBtn'))
+                .setTooltip(t('settings.modelRefreshTooltip'))
+                .onClick(async () => {
+                    btn.setDisabled(true);
+                    try {
+                        const models = await plugin.refreshModelCatalog();
+                        if (models && models.length > 0) {
+                            new Notice(tF('settings.modelRefreshed', { n: models.length }));
+                            this.display();
+                        } else {
+                            new Notice(t('settings.modelRefreshEmpty'));
+                        }
+                    } catch (e) {
+                        new Notice(tF('settings.modelRefreshFail', { msg: getErrorMessage(e) }));
+                    } finally {
+                        btn.setDisabled(false);
+                    }
+                }));
 
         // ==================== 上下文注入 ====================
         new Setting(containerEl).setName(t('tab.heading.injection')).setHeading();
@@ -331,11 +350,12 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
     }
 
     /**
-     * 默认模型下拉：异步填充模型目录（免费模型加「免费」标注）。
+     * 默认模型下拉：优先使用 P4 实时目录（ACP 握手/config update），为空时回退本地缓存。
      * getModelCatalog 内部已保证不抛（读取失败回退静态清单），故无需 try/catch。
      */
     private async renderModelOptions(dd: DropdownComponent, plugin: BuddyBridgePlugin): Promise<void> {
-        const models = await getModelCatalog();
+        const live = normalizeModelCatalog(plugin.settings.modelCatalog);
+        const models = live.length > 0 ? live : await getModelCatalog();
         for (const m of models) {
             const label = m.free ? `${m.name} · ${t('settings.modelFree')}` : m.name;
             dd.addOption(m.id, label);

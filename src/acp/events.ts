@@ -15,6 +15,7 @@
 //        session_info_update / plan / tool_call_update / 未知）→ null 静默
 
 import type { StreamChunk, UsageInfo } from '../api';
+import { normalizeModelCatalog, type ModelInfo } from '../models';
 import { getNumber, getString, isObject } from '../types';
 
 /** 工具调用的展示信息（tool_call 事件解析产物）。 */
@@ -101,6 +102,56 @@ export function parsePromptFailure(result: unknown): string | null {
         return '模型拒绝了本次请求（可能是登录失效、模型不可用或内容受限）';
     }
     return null;
+}
+
+// ==================== P4：实时模型目录提取 ====================
+
+/**
+ * 从 `session/new` 的 result 提取实时模型目录：
+ *   result.models.availableModels[{ modelId, name, description,
+ *                                  _meta: { credits, maxInputTokens, ... } }]
+ */
+export function extractModelCatalogFromSession(result: unknown): ModelInfo[] | null {
+    if (!isObject(result) || !isObject(result.models)) return null;
+    const available = result.models.availableModels;
+    if (!Array.isArray(available)) return null;
+    const raw = available.filter(isObject).map((item) => {
+        const meta = isObject(item._meta) ? item._meta : null;
+        return {
+            id: getString(item, 'modelId'),
+            name: getString(item, 'name'),
+            // credits 优先 _meta.credits，回退 description（两者通常都是 "x0.00 credits"）
+            credits: meta
+                ? (getNumber(meta, 'credits') ?? getString(meta, 'credits') ?? getString(item, 'description'))
+                : getString(item, 'description'),
+            maxInputTokens: meta ? getNumber(meta, 'maxInputTokens') : undefined,
+            source: 'acp',
+        };
+    });
+    const catalog = normalizeModelCatalog(raw);
+    return catalog.length > 0 ? catalog : null;
+}
+
+/**
+ * 从 `config_option_update` 提取实时模型目录（configOptions 里 id==='model' 的那一组）：
+ *   { sessionUpdate:'config_option_update',
+ *     configOptions:[{ id:'model', options:[{ value, name, description }] }] }
+ * description 形如 "x0.00 credits"（免费）/ "x0.29 credits"。
+ */
+export function extractModelCatalogFromConfigUpdate(update: unknown): ModelInfo[] | null {
+    if (!isObject(update) || getString(update, 'sessionUpdate') !== 'config_option_update') return null;
+    const options = update.configOptions;
+    if (!Array.isArray(options)) return null;
+    const modelOption = options.find((o) => isObject(o) && getString(o, 'id') === 'model');
+    if (!isObject(modelOption) || !Array.isArray(modelOption.options)) return null;
+    const raw = modelOption.options.filter(isObject).map((o) => ({
+        id: getString(o, 'value'),
+        name: getString(o, 'name'),
+        credits: getString(o, 'description'),
+        source: 'acp',
+    }));
+    const catalog = normalizeModelCatalog(raw);
+    return catalog.length > 0 ? catalog : null;
 }
 
 /**

@@ -311,3 +311,36 @@ describe('type helpers', () => {
         });
     });
 });
+
+describe('migrateSettings P4 实时模型目录（v14）', () => {
+    it('归一化持久化的 modelCatalog，并保留 updatedAt', () => {
+        const r = migrateSettings({
+            modelCatalog: [
+                { id: 'hy4flash-free', name: 'Hy4 flash', credits: 0, free: false, source: 'acp' },
+                { id: 'hy4std', name: 'Hy4', credits: 'x0.29 credits', source: 'acp' },
+                { id: 'hy4flash-free', name: 'dup' },
+                null,
+            ],
+            modelCatalogUpdatedAt: 1764000000000,
+            version: 13,
+        });
+        expect(r.modelCatalog).toEqual([
+            { id: 'hy4flash-free', name: 'Hy4 flash', free: true, credits: 0, source: 'acp' },
+            { id: 'hy4std', name: 'Hy4', free: false, credits: 0.29, source: 'acp' },
+        ]);
+        expect(r.modelCatalogUpdatedAt).toBe(1764000000000);
+        expect(r.version).toBe(DEFAULT_SETTINGS.version);
+    });
+
+    it('缺失/非法值 → 空目录 + 0', () => {
+        const r = migrateSettings({ version: 13 });
+        expect(r.modelCatalog).toEqual([]);
+        expect(r.modelCatalogUpdatedAt).toBe(0);
+        expect(r.version).toBe(14);
+    });
+
+    it('modelCatalog 非数组 → 空目录', () => {
+        expect(migrateSettings({ modelCatalog: 'oops' }).modelCatalog).toEqual([]);
+        expect(migrateSettings({ modelCatalog: {} }).modelCatalog).toEqual([]);
+    });
+});

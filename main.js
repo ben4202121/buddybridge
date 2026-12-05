@@ -44,8 +44,144 @@ var import_child_process2 = require("child_process");
 var path = __toESM(require("path"));
 var fs = __toESM(require("fs"));
 
+// src/models.ts
+var import_os = require("os");
+var import_path = require("path");
+var import_promises = require("fs/promises");
+var STATIC_MODEL_IDS = [
+  "hy4-preview",
+  "hy3",
+  "hy3-x",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "glm-5.1",
+  "glm-5v-turbo",
+  "minimax-m3",
+  "minimax-m2.7",
+  "kimi-k3-1",
+  "kimi-k2.7",
+  "kimi-k2.6",
+  "deepseek-v4-pro",
+  "deepseek-v4-flash"
+];
+function localStorageDir(homeDir = (0, import_os.homedir)()) {
+  return (0, import_path.join)(homeDir, ".codebuddy", "local_storage");
+}
+async function getModelCatalog(homeDir = (0, import_os.homedir)()) {
+  try {
+    const dir = localStorageDir(homeDir);
+    const entries = await (0, import_promises.readdir)(dir, { withFileTypes: true });
+    const files = entries.filter((e) => e.isFile() && e.name.startsWith("entry_") && e.name.endsWith(".info")).map((e) => e.name).sort();
+    for (const name of files) {
+      const catalog = await parseCatalogFile((0, import_path.join)(dir, name));
+      if (catalog)
+        return catalog;
+    }
+  } catch (e) {
+  }
+  return staticCatalog();
+}
+async function parseCatalogFile(filePath) {
+  let raw;
+  try {
+    const text = await (0, import_promises.readFile)(filePath, "utf-8");
+    raw = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  if (!Array.isArray(raw) || raw.length === 0 || !isRecord(raw[0]))
+    return null;
+  const data = raw[0]["data"];
+  if (!isRecord(data))
+    return null;
+  const agents = data["agents"];
+  let agentIds = [];
+  if (Array.isArray(agents)) {
+    for (const a of agents) {
+      if (isRecord(a) && Array.isArray(a["models"]) && a["models"].length > 0) {
+        agentIds = a["models"].filter((m) => typeof m === "string");
+        break;
+      }
+    }
+  }
+  if (agentIds.length === 0)
+    return null;
+  const meta = /* @__PURE__ */ new Map();
+  const models = data["models"];
+  if (Array.isArray(models)) {
+    for (const m of models) {
+      if (!isRecord(m) || typeof m["id"] !== "string")
+        continue;
+      meta.set(m["id"], {
+        name: typeof m["name"] === "string" ? m["name"] : void 0,
+        credits: typeof m["credits"] === "string" ? m["credits"] : void 0
+      });
+    }
+  }
+  const out = agentIds.map((id) => {
+    const info = meta.get(id);
+    const credits = parseCredits(info == null ? void 0 : info.credits);
+    return {
+      id,
+      name: (info == null ? void 0 : info.name) || id,
+      free: credits === 0,
+      ...credits !== void 0 ? { credits } : {},
+      source: "local"
+    };
+  });
+  return out.length > 0 ? out : null;
+}
+function parseCredits(credits) {
+  if (!credits)
+    return void 0;
+  const m = /([\d.]+)/.exec(credits);
+  if (!m)
+    return void 0;
+  const n = parseFloat(m[1]);
+  return Number.isFinite(n) ? n : void 0;
+}
+function modelDisplayName(model, catalog) {
+  const info = catalog.find((m) => m.id === model);
+  return info ? { name: info.name || info.id, free: info.free } : { name: model, free: false };
+}
+function normalizeModelCatalog(value) {
+  if (!Array.isArray(value))
+    return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of value) {
+    if (!isRecord(item))
+      continue;
+    const id = typeof item["id"] === "string" ? item["id"].trim() : "";
+    if (!id || seen.has(id))
+      continue;
+    seen.add(id);
+    const rawName = typeof item["name"] === "string" ? item["name"].trim() : "";
+    const credits = typeof item["credits"] === "number" && Number.isFinite(item["credits"]) ? item["credits"] : parseCredits(typeof item["credits"] === "string" ? item["credits"] : void 0);
+    const free = credits !== void 0 ? credits === 0 : item["free"] === true;
+    const maxInputTokens = typeof item["maxInputTokens"] === "number" && item["maxInputTokens"] > 0 ? item["maxInputTokens"] : void 0;
+    const source = item["source"] === "acp" || item["source"] === "local" || item["source"] === "static" ? item["source"] : void 0;
+    out.push({
+      id,
+      name: rawName || id,
+      free,
+      ...credits !== void 0 ? { credits } : {},
+      ...maxInputTokens !== void 0 ? { maxInputTokens } : {},
+      ...source !== void 0 ? { source } : {}
+    });
+  }
+  return out;
+}
+function staticCatalog() {
+  return STATIC_MODEL_IDS.map((id) => ({ id, name: id, free: false, source: "static" }));
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // src/types.ts
-var CURRENT_SETTINGS_VERSION = 13;
+var CURRENT_SETTINGS_VERSION = 14;
 var FONT_SIZE_MIN = 12;
 var FONT_SIZE_MAX = 18;
 var CONTEXT_WINDOW_MIN = 1e3;
@@ -66,6 +202,8 @@ var DEFAULT_SETTINGS = {
   acpPermissionMode: "acceptEdits",
   defaultModel: "auto",
   llmWikiEnabled: false,
+  modelCatalog: [],
+  modelCatalogUpdatedAt: 0,
   version: CURRENT_SETTINGS_VERSION
 };
 function isObject(value) {
@@ -89,7 +227,7 @@ function getErrorMessage(error) {
   return "\u672A\u77E5\u9519\u8BEF";
 }
 function migrateSettings(stored) {
-  var _a, _b;
+  var _a, _b, _c;
   if (!isObject(stored)) {
     return { ...DEFAULT_SETTINGS };
   }
@@ -106,8 +244,10 @@ function migrateSettings(stored) {
   const acpPermissionMode = getString(stored, "acpPermissionMode") || DEFAULT_SETTINGS.acpPermissionMode;
   const defaultModel = ((_a = getString(stored, "defaultModel")) == null ? void 0 : _a.trim()) || DEFAULT_SETTINGS.defaultModel;
   const llmWikiEnabled = typeof stored.llmWikiEnabled === "boolean" ? stored.llmWikiEnabled : DEFAULT_SETTINGS.llmWikiEnabled;
+  const modelCatalog = normalizeModelCatalog(stored.modelCatalog);
+  const modelCatalogUpdatedAt = (_b = getNumber(stored, "modelCatalogUpdatedAt")) != null ? _b : 0;
   return {
-    codebuddyPath: (_b = getString(stored, "codebuddyPath")) != null ? _b : DEFAULT_SETTINGS.codebuddyPath,
+    codebuddyPath: (_c = getString(stored, "codebuddyPath")) != null ? _c : DEFAULT_SETTINGS.codebuddyPath,
     maxConversations: typeof maxConversations === "number" && maxConversations > 0 ? maxConversations : DEFAULT_SETTINGS.maxConversations,
     primaryColor: primaryColor != null ? primaryColor : DEFAULT_SETTINGS.primaryColor,
     fontSize: typeof fontSize === "number" && fontSize >= FONT_SIZE_MIN && fontSize <= FONT_SIZE_MAX ? fontSize : DEFAULT_SETTINGS.fontSize,
@@ -121,6 +261,8 @@ function migrateSettings(stored) {
     acpPermissionMode,
     defaultModel,
     llmWikiEnabled,
+    modelCatalog,
+    modelCatalogUpdatedAt,
     version: CURRENT_SETTINGS_VERSION
   };
 }
@@ -501,6 +643,45 @@ function parsePromptFailure(result) {
   }
   return null;
 }
+function extractModelCatalogFromSession(result) {
+  if (!isObject(result) || !isObject(result.models))
+    return null;
+  const available = result.models.availableModels;
+  if (!Array.isArray(available))
+    return null;
+  const raw = available.filter(isObject).map((item) => {
+    var _a, _b;
+    const meta = isObject(item._meta) ? item._meta : null;
+    return {
+      id: getString(item, "modelId"),
+      name: getString(item, "name"),
+      // credits 优先 _meta.credits，回退 description（两者通常都是 "x0.00 credits"）
+      credits: meta ? (_b = (_a = getNumber(meta, "credits")) != null ? _a : getString(meta, "credits")) != null ? _b : getString(item, "description") : getString(item, "description"),
+      maxInputTokens: meta ? getNumber(meta, "maxInputTokens") : void 0,
+      source: "acp"
+    };
+  });
+  const catalog = normalizeModelCatalog(raw);
+  return catalog.length > 0 ? catalog : null;
+}
+function extractModelCatalogFromConfigUpdate(update) {
+  if (!isObject(update) || getString(update, "sessionUpdate") !== "config_option_update")
+    return null;
+  const options = update.configOptions;
+  if (!Array.isArray(options))
+    return null;
+  const modelOption = options.find((o) => isObject(o) && getString(o, "id") === "model");
+  if (!isObject(modelOption) || !Array.isArray(modelOption.options))
+    return null;
+  const raw = modelOption.options.filter(isObject).map((o) => ({
+    id: getString(o, "value"),
+    name: getString(o, "name"),
+    credits: getString(o, "description"),
+    source: "acp"
+  }));
+  const catalog = normalizeModelCatalog(raw);
+  return catalog.length > 0 ? catalog : null;
+}
 function mapAcpEvent(update) {
   if (!isObject(update))
     return null;
@@ -780,8 +961,9 @@ var AcpSessionManager = class {
     const isUuid = /^[0-9a-fA-F-]{36}$/.test(key);
     if (isUuid) {
       try {
-        await conn.request("session/load", { sessionId: key, cwd: vaultPath != null ? vaultPath : "", mcpServers: [] });
+        const loaded = await conn.request("session/load", { sessionId: key, cwd: vaultPath != null ? vaultPath : "", mcpServers: [] });
         handle.acpUuid = key;
+        this.notifyModelCatalog(extractModelCatalogFromSession(loaded));
         return handle;
       } catch (e) {
       }
@@ -792,15 +974,30 @@ var AcpSessionManager = class {
       this.handles.delete(key);
       throw new Error("ACP \u4F1A\u8BDD\u521B\u5EFA\u5931\u8D25\uFF1A\u672A\u8FD4\u56DE sessionId");
     }
+    this.notifyModelCatalog(extractModelCatalogFromSession(res));
     handle.justCreated = true;
     return handle;
   }
-  /** 保证句柄的进程存活：已死 → 重生 + session/load 续接。 */
+  /** 保证句柄的进程存活：模型变更优先热切换（P4），CLI 不支持时回退重建 + session/load。 */
   async ensureLive(handle) {
     var _a, _b, _c;
     const modelChanged = handle.model !== this.model;
-    if (handle.conn && handle.conn.isAlive() && !modelChanged)
-      return;
+    if (handle.conn && handle.conn.isAlive()) {
+      if (!modelChanged)
+        return;
+      if (this.model && this.model !== "auto" && handle.acpUuid) {
+        try {
+          await handle.conn.request("session/set_config_option", {
+            sessionId: handle.acpUuid,
+            configId: "model",
+            value: this.model
+          }, Math.min(this.options.timeoutMs, 5e3));
+          handle.model = this.model;
+          return;
+        } catch (e) {
+        }
+      }
+    }
     if (handle.conn) {
       handle.conn.stop();
     }
@@ -842,6 +1039,7 @@ var AcpSessionManager = class {
       timeoutMs: this.options.timeoutMs,
       onSessionUpdate: (update) => {
         var _a;
+        this.notifyModelCatalog(extractModelCatalogFromConfigUpdate(update));
         (_a = handle.activeRound) == null ? void 0 : _a.sink(update);
       },
       onExit: () => {
@@ -866,6 +1064,44 @@ var AcpSessionManager = class {
       handle.idleTimer = null;
     }, IDLE_TIMEOUT_MS);
     (_b = (_a = handle.idleTimer).unref) == null ? void 0 : _b.call(_a);
+  }
+  /** 收到实时模型目录时回调（空数组不回调，避免把 UI 刷成空）。 */
+  notifyModelCatalog(models) {
+    var _a, _b;
+    if (models && models.length > 0) {
+      (_b = (_a = this.options).onModelCatalog) == null ? void 0 : _b.call(_a, models);
+    }
+  }
+  /**
+   * P4：单独拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
+   * 用于设置页「刷新模型列表」以及 print 模式用户获取实时清单。临时连接用完即关。
+   */
+  async fetchModelCatalog(vaultPath, timeoutMs) {
+    const perRequestTimeout = timeoutMs != null ? timeoutMs : Math.min(this.options.timeoutMs, 15e3);
+    const conn = new AcpConnection({
+      scriptPath: this.options.scriptPath,
+      nodePath: this.options.nodePath,
+      permissionMode: this.permissionMode,
+      model: this.model,
+      cwd: vaultPath,
+      timeoutMs: perRequestTimeout,
+      onSessionUpdate: () => {
+      },
+      onExit: () => {
+      }
+    });
+    try {
+      await conn.start();
+      const res = await conn.request("session/new", {
+        cwd: vaultPath != null ? vaultPath : "",
+        mcpServers: []
+      }, perRequestTimeout);
+      const catalog = extractModelCatalogFromSession(res);
+      this.notifyModelCatalog(catalog);
+      return catalog;
+    } finally {
+      conn.stop();
+    }
   }
 };
 function isToolCallUpdate(update) {
@@ -1342,6 +1578,8 @@ var BuddyBridgeAPI = class {
      * （完整审批卡在 P3；print 模式不经过此回调。）
      */
     this.onPermissionCancelled = null;
+    /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
+    this.onModelCatalog = null;
     this.timeout = timeout;
     this.scriptPath = resolveCodebuddyPath("");
   }
@@ -1407,6 +1645,32 @@ var BuddyBridgeAPI = class {
     (_a = this.acp) == null ? void 0 : _a.dispose();
     this.acp = null;
   }
+  /**
+   * P4：拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
+   * 已有 ACP manager 则复用它；print 模式用临时 manager，用完即销毁。
+   * 失败抛错，由设置页/聊天页捕获并提示。
+   */
+  async refreshModelCatalog(vaultPath) {
+    if (this.acp) {
+      return this.acp.fetchModelCatalog(vaultPath);
+    }
+    const temp = new AcpSessionManager({
+      scriptPath: this.scriptPath,
+      nodePath: this.nodePath,
+      permissionMode: this.acpPermissionMode,
+      model: this.defaultModel,
+      timeoutMs: this.timeout,
+      onModelCatalog: (models) => {
+        var _a;
+        (_a = this.onModelCatalog) == null ? void 0 : _a.call(this, models);
+      }
+    });
+    try {
+      return await temp.fetchModelCatalog(vaultPath);
+    } finally {
+      temp.dispose();
+    }
+  }
   generateId() {
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
       const r = Math.random() * 16 | 0;
@@ -1427,6 +1691,10 @@ var BuddyBridgeAPI = class {
           onPermissionCancelled: (toolName) => {
             var _a2;
             (_a2 = this.onPermissionCancelled) == null ? void 0 : _a2.call(this, toolName);
+          },
+          onModelCatalog: (models) => {
+            var _a2;
+            (_a2 = this.onModelCatalog) == null ? void 0 : _a2.call(this, models);
           }
         });
       }
@@ -2050,9 +2318,14 @@ var ZH = {
   "settings.permissionDontAsk": "dontAsk\uFF08\u81EA\u52A8\u6267\u884C\uFF09",
   "settings.permissionBypass": "bypassPermissions\uFF08\u7ED5\u8FC7\u5168\u90E8\uFF09",
   "settings.modelName": "\u9ED8\u8BA4\u6A21\u578B",
-  "settings.modelDesc": "print \u4E0E ACP \u4F20\u8F93\u5747\u751F\u6548\uFF08print \u968F\u6BCF\u6761\u6D88\u606F\u4F20 --model\uFF1BACP \u5728\u4E0B\u4E00\u6761\u6D88\u606F\u524D\u5207\u6362\u5E76\u7EED\u63A5\u4E0A\u4E0B\u6587\uFF09\u3002\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u5219\u4E0D\u4F20 --model\u3002\u514D\u8D39\u6807\u8BB0\u6765\u81EA CLI \u672C\u5730\u7F13\u5B58\uFF0C\u53EF\u80FD\u8FC7\u65F6\uFF0C\u8BF7\u4EE5 CLI \u5B9E\u9645\u53EF\u7528\u4E3A\u51C6\u3002",
+  "settings.modelDesc": "print \u4E0E ACP \u4F20\u8F93\u5747\u751F\u6548\uFF08print \u968F\u6BCF\u6761\u6D88\u606F\u4F20 --model\uFF1BACP \u4F18\u5148\u70ED\u5207\u6362\u3001\u5931\u8D25\u65F6\u91CD\u5EFA\u5E76\u7EED\u63A5\u4E0A\u4E0B\u6587\uFF09\u3002\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u5219\u4E0D\u4F20 --model\u3002\u5217\u8868\u4E0E\u300C\u514D\u8D39\u300D\u6807\u8BB0\u4F18\u5148\u6765\u81EA CLI \u5B9E\u65F6\u63E1\u624B\uFF08\u53EF\u70B9\u53F3\u4FA7\u5237\u65B0\uFF09\uFF0C\u672A\u83B7\u53D6\u5230\u65F6\u56DE\u9000\u672C\u5730\u7F13\u5B58\u3002",
   "settings.modelAuto": "\u8DDF\u968F CLI \u9ED8\u8BA4",
   "settings.modelFree": "\u514D\u8D39",
+  "settings.modelRefreshBtn": "\u5237\u65B0\u6A21\u578B\u5217\u8868",
+  "settings.modelRefreshTooltip": "\u901A\u8FC7 ACP \u63E1\u624B\u62C9\u53D6\u5F53\u524D\u8D26\u53F7\u7684\u5B9E\u65F6\u6A21\u578B\u76EE\u5F55\uFF08\u4E0D\u6D88\u8017\u6A21\u578B\u989D\u5EA6\uFF09",
+  "settings.modelRefreshed": "\u5DF2\u5237\u65B0\u6A21\u578B\u5217\u8868\uFF08{n} \u4E2A\u6A21\u578B\uFF09",
+  "settings.modelRefreshEmpty": "\u672A\u83B7\u53D6\u5230\u6A21\u578B\u76EE\u5F55\uFF0C\u8BF7\u786E\u8BA4 CLI \u5DF2\u5B89\u88C5\u5E76\u53EF\u7528",
+  "settings.modelRefreshFail": "\u5237\u65B0\u6A21\u578B\u5217\u8868\u5931\u8D25: {msg}",
   "tab.heading.injection": "\u4E0A\u4E0B\u6587\u6CE8\u5165",
   "settings.noteLinkName": "\u6CE8\u5165\u5F53\u524D\u7B14\u8BB0\u94FE\u63A5",
   "settings.noteLinkDesc": "\u53D1\u9001\u6D88\u606F\u65F6\u81EA\u52A8\u5728\u6D88\u606F\u524D\u9644\u52A0 {marker}\uFF0C\u8BA9 AI \u77E5\u9053\u4F60\u5728\u770B\u54EA\u4E2A\u7B14\u8BB0\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF09",
@@ -2229,9 +2502,14 @@ var EN = {
   "settings.permissionDontAsk": "dontAsk (auto-run all)",
   "settings.permissionBypass": "bypassPermissions (bypass all)",
   "settings.modelName": "Default model",
-  "settings.modelDesc": 'Applies to both print and ACP (print passes --model per message; ACP switches before the next message and resumes context). "Follow CLI default" passes no --model. Free tags come from the CLI cache and may be stale; trust what the CLI actually accepts.',
+  "settings.modelDesc": 'Applies to both print and ACP (print passes --model per message; ACP prefers a hot switch and only restarts when unsupported). "Follow CLI default" passes no --model. The list and free tags come from the live CLI handshake when available (use the refresh button); otherwise the local cache is used.',
   "settings.modelAuto": "Follow CLI default",
   "settings.modelFree": "Free",
+  "settings.modelRefreshBtn": "Refresh models",
+  "settings.modelRefreshTooltip": "Fetch the live model catalog for this account via an ACP handshake (no model credits used)",
+  "settings.modelRefreshed": "Model list refreshed ({n} models)",
+  "settings.modelRefreshEmpty": "No model catalog received; check that the CLI is installed and usable",
+  "settings.modelRefreshFail": "Failed to refresh models: {msg}",
   "tab.heading.injection": "Context injection",
   "settings.noteLinkName": "Inject current note link",
   "settings.noteLinkDesc": "Prepend {marker} to messages so the AI knows which note you are viewing (default on)",
@@ -2361,17 +2639,17 @@ function encodeLineSeparators(text) {
 }
 
 // src/skills.ts
-var import_os = require("os");
-var import_path = require("path");
-var import_promises = require("fs/promises");
-function officialMarketplacePath(homeDir = (0, import_os.homedir)()) {
-  return (0, import_path.join)(homeDir, ".codebuddy", "plugins", "known_marketplaces.json");
+var import_os2 = require("os");
+var import_path2 = require("path");
+var import_promises2 = require("fs/promises");
+function officialMarketplacePath(homeDir = (0, import_os2.homedir)()) {
+  return (0, import_path2.join)(homeDir, ".codebuddy", "plugins", "known_marketplaces.json");
 }
-async function readOfficialMarketplace(homeDir = (0, import_os.homedir)()) {
+async function readOfficialMarketplace(homeDir = (0, import_os2.homedir)()) {
   const filePath = officialMarketplacePath(homeDir);
   let text;
   try {
-    text = await (0, import_promises.readFile)(filePath, "utf-8");
+    text = await (0, import_promises2.readFile)(filePath, "utf-8");
   } catch (e) {
     throw new Error(`\u672A\u627E\u5230\u5B98\u65B9\u5E02\u573A\u6CE8\u518C\u8868\uFF08${filePath}\uFF09\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u5B89\u88C5 CodeBuddy/WorkBuddy`);
   }
@@ -2381,19 +2659,19 @@ async function readOfficialMarketplace(homeDir = (0, import_os.homedir)()) {
   } catch (e) {
     throw new Error("\u5B98\u65B9\u5E02\u573A\u6CE8\u518C\u8868\u89E3\u6790\u5931\u8D25\uFF08\u6587\u4EF6\u53EF\u80FD\u635F\u574F\uFF09");
   }
-  if (!isRecord(registry))
+  if (!isRecord2(registry))
     return [];
   const market = registry["codebuddy-plugins-official"];
-  if (isRecord(market) && typeof market.installLocation === "string" && market.installLocation.length > 0) {
-    const plugins = await readMarketplaceManifest((0, import_path.join)(market.installLocation, ".codebuddy-plugin", "marketplace.json"));
+  if (isRecord2(market) && typeof market.installLocation === "string" && market.installLocation.length > 0) {
+    const plugins = await readMarketplaceManifest((0, import_path2.join)(market.installLocation, ".codebuddy-plugin", "marketplace.json"));
     if (plugins.length > 0)
       return plugins;
   }
-  const manifest = isRecord(market) ? market.manifest : void 0;
-  const inline = isRecord(manifest) && Array.isArray(manifest.plugins) ? manifest.plugins : [];
+  const manifest = isRecord2(market) ? market.manifest : void 0;
+  const inline = isRecord2(manifest) && Array.isArray(manifest.plugins) ? manifest.plugins : [];
   const out = [];
   for (const p of inline) {
-    if (!isRecord(p) || typeof p.name !== "string" || p.name.length === 0)
+    if (!isRecord2(p) || typeof p.name !== "string" || p.name.length === 0)
       continue;
     out.push({
       name: p.name,
@@ -2405,7 +2683,7 @@ async function readOfficialMarketplace(homeDir = (0, import_os.homedir)()) {
 async function readMarketplaceManifest(manifestPath) {
   let text;
   try {
-    text = await (0, import_promises.readFile)(manifestPath, "utf-8");
+    text = await (0, import_promises2.readFile)(manifestPath, "utf-8");
   } catch (e) {
     return [];
   }
@@ -2415,12 +2693,12 @@ async function readMarketplaceManifest(manifestPath) {
   } catch (e) {
     return [];
   }
-  if (!isRecord(manifest) || !Array.isArray(manifest.plugins))
+  if (!isRecord2(manifest) || !Array.isArray(manifest.plugins))
     return [];
   const zh = detectLanguage() === "zh";
   const out = [];
   for (const p of manifest.plugins) {
-    if (!isRecord(p) || typeof p.name !== "string" || p.name.length === 0)
+    if (!isRecord2(p) || typeof p.name !== "string" || p.name.length === 0)
       continue;
     const descZh = typeof p.description === "string" ? p.description : "";
     const descEn = typeof p.description_en === "string" ? p.description_en : "";
@@ -2428,17 +2706,17 @@ async function readMarketplaceManifest(manifestPath) {
   }
   return out;
 }
-async function detectInstalledSkills(homeDir = (0, import_os.homedir)()) {
+async function detectInstalledSkills(homeDir = (0, import_os2.homedir)()) {
   const roots = [
-    (0, import_path.join)(homeDir, ".codebuddy", "plugins"),
-    (0, import_path.join)(homeDir, ".codebuddy", "skills")
+    (0, import_path2.join)(homeDir, ".codebuddy", "plugins"),
+    (0, import_path2.join)(homeDir, ".codebuddy", "skills")
   ];
   const seen = /* @__PURE__ */ new Set();
   const out = [];
   for (const root of roots) {
     let entries = [];
     try {
-      entries = await (0, import_promises.readdir)(root, { withFileTypes: true });
+      entries = await (0, import_promises2.readdir)(root, { withFileTypes: true });
     } catch (e) {
       continue;
     }
@@ -2447,28 +2725,28 @@ async function detectInstalledSkills(homeDir = (0, import_os.homedir)()) {
         continue;
       if (entry.name === "marketplaces")
         continue;
-      await scanSkillCandidates((0, import_path.join)(root, entry.name), out, seen);
+      await scanSkillCandidates((0, import_path2.join)(root, entry.name), out, seen);
     }
   }
   return out;
 }
 async function scanSkillCandidates(dir, out, seen) {
-  const selfSkill = (0, import_path.join)(dir, "SKILL.md");
-  const skillsDir = (0, import_path.join)(dir, "skills");
+  const selfSkill = (0, import_path2.join)(dir, "SKILL.md");
+  const skillsDir = (0, import_path2.join)(dir, "skills");
   const skill = await tryReadSkill(selfSkill);
   if (skill) {
     pushIfNew(out, seen, skill);
   }
   let subDirs = [];
   try {
-    subDirs = await (0, import_promises.readdir)(skillsDir, { withFileTypes: true });
+    subDirs = await (0, import_promises2.readdir)(skillsDir, { withFileTypes: true });
   } catch (e) {
     return;
   }
   for (const sub of subDirs) {
     if (!sub.isDirectory())
       continue;
-    const s = await tryReadSkill((0, import_path.join)(skillsDir, sub.name, "SKILL.md"));
+    const s = await tryReadSkill((0, import_path2.join)(skillsDir, sub.name, "SKILL.md"));
     if (s)
       pushIfNew(out, seen, s);
   }
@@ -2476,7 +2754,7 @@ async function scanSkillCandidates(dir, out, seen) {
 async function tryReadSkill(skillPath) {
   let md;
   try {
-    md = await (0, import_promises.readFile)(skillPath, "utf-8");
+    md = await (0, import_promises2.readFile)(skillPath, "utf-8");
   } catch (e) {
     return null;
   }
@@ -2506,7 +2784,7 @@ function buildSkillInjection(enabledSkills) {
     return "";
   return enabledSkills.filter((s) => typeof s === "string" && s.trim().length > 0).map((s) => tF("marker.skill", { name: s.trim() })).join("\n");
 }
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -2552,108 +2830,6 @@ function buildLlmWikiInjection(enabled, vaultPath) {
   return `${tF("marker.llmWiki")}
 
 ${body}`;
-}
-
-// src/models.ts
-var import_os2 = require("os");
-var import_path2 = require("path");
-var import_promises2 = require("fs/promises");
-var STATIC_MODEL_IDS = [
-  "hy4-preview",
-  "hy3",
-  "hy3-x",
-  "glm-5.3",
-  "glm-5.3-flash",
-  "glm-5.2",
-  "glm-5.1",
-  "glm-5v-turbo",
-  "minimax-m3",
-  "minimax-m2.7",
-  "kimi-k3-1",
-  "kimi-k2.7",
-  "kimi-k2.6",
-  "deepseek-v4-pro",
-  "deepseek-v4-flash"
-];
-function localStorageDir(homeDir = (0, import_os2.homedir)()) {
-  return (0, import_path2.join)(homeDir, ".codebuddy", "local_storage");
-}
-async function getModelCatalog(homeDir = (0, import_os2.homedir)()) {
-  try {
-    const dir = localStorageDir(homeDir);
-    const entries = await (0, import_promises2.readdir)(dir, { withFileTypes: true });
-    const files = entries.filter((e) => e.isFile() && e.name.startsWith("entry_") && e.name.endsWith(".info")).map((e) => e.name).sort();
-    for (const name of files) {
-      const catalog = await parseCatalogFile((0, import_path2.join)(dir, name));
-      if (catalog)
-        return catalog;
-    }
-  } catch (e) {
-  }
-  return staticCatalog();
-}
-async function parseCatalogFile(filePath) {
-  let raw;
-  try {
-    const text = await (0, import_promises2.readFile)(filePath, "utf-8");
-    raw = JSON.parse(text);
-  } catch (e) {
-    return null;
-  }
-  if (!Array.isArray(raw) || raw.length === 0 || !isRecord2(raw[0]))
-    return null;
-  const data = raw[0]["data"];
-  if (!isRecord2(data))
-    return null;
-  const agents = data["agents"];
-  let agentIds = [];
-  if (Array.isArray(agents)) {
-    for (const a of agents) {
-      if (isRecord2(a) && Array.isArray(a["models"]) && a["models"].length > 0) {
-        agentIds = a["models"].filter((m) => typeof m === "string");
-        break;
-      }
-    }
-  }
-  if (agentIds.length === 0)
-    return null;
-  const meta = /* @__PURE__ */ new Map();
-  const models = data["models"];
-  if (Array.isArray(models)) {
-    for (const m of models) {
-      if (!isRecord2(m) || typeof m["id"] !== "string")
-        continue;
-      meta.set(m["id"], {
-        name: typeof m["name"] === "string" ? m["name"] : void 0,
-        credits: typeof m["credits"] === "string" ? m["credits"] : void 0
-      });
-    }
-  }
-  const out = agentIds.map((id) => {
-    const info = meta.get(id);
-    const free = parseCredits(info == null ? void 0 : info.credits) === 0;
-    return { id, name: (info == null ? void 0 : info.name) || id, free };
-  });
-  return out.length > 0 ? out : null;
-}
-function parseCredits(credits) {
-  if (!credits)
-    return void 0;
-  const m = /([\d.]+)/.exec(credits);
-  if (!m)
-    return void 0;
-  const n = parseFloat(m[1]);
-  return Number.isFinite(n) ? n : void 0;
-}
-function modelDisplayName(model, catalog) {
-  const info = catalog.find((m) => m.id === model);
-  return info ? { name: info.name || info.id, free: info.free } : { name: model, free: false };
-}
-function staticCatalog() {
-  return STATIC_MODEL_IDS.map((id) => ({ id, name: id, free: false }));
-}
-function isRecord2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // src/chat/queue.ts
@@ -3193,7 +3369,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     return this.manager;
   }
   async onOpen() {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     this.api.cancel();
     this.api.onPermissionCancelled = (toolName) => {
       new import_obsidian.Notice(tF("notice.permissionDenied", { name: toolName }));
@@ -3352,6 +3528,14 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       await this.loadConversations(conversations);
     } catch (e) {
       console.error("[BB] \u52A0\u8F7D\u5386\u53F2\u5BF9\u8BDD\u5931\u8D25:", e);
+    }
+    const settings = this.pluginSettings;
+    const catalogAge = Date.now() - ((_f = settings == null ? void 0 : settings.modelCatalogUpdatedAt) != null ? _f : 0);
+    if (((_h = (_g = settings == null ? void 0 : settings.modelCatalog) == null ? void 0 : _g.length) != null ? _h : 0) === 0 || catalogAge > 24 * 60 * 60 * 1e3) {
+      void this.api.refreshModelCatalog(this.vaultPath).then((models) => {
+        if (models && models.length > 0)
+          this.updateModelBar();
+      }).catch((e) => console.log("[BB] \u5237\u65B0\u6A21\u578B\u76EE\u5F55\u5931\u8D25:", getErrorMessage(e)));
     }
   }
   async onClose() {
@@ -4648,13 +4832,19 @@ ${base}` : base);
   }
   /** 渲染模型名：auto → 跟随 CLI 默认；具体 id → 目录名 + 免费标注。 */
   async renderModelBar(model) {
+    var _a, _b, _c, _d;
     if (model === "auto") {
       this.modelBar.setText(`\u{1F916} ${t("settings.modelAuto")}`);
       this.modelBar.setAttr("aria-label", t("settings.modelAuto"));
       return;
     }
     if (!this.modelCatalog) {
-      this.modelCatalog = await getModelCatalog();
+      const live = normalizeModelCatalog((_b = (_a = this.pluginSettings) == null ? void 0 : _a.modelCatalog) != null ? _b : []);
+      this.modelCatalog = live.length > 0 ? live : await getModelCatalog();
+    } else {
+      const live = normalizeModelCatalog((_d = (_c = this.pluginSettings) == null ? void 0 : _c.modelCatalog) != null ? _d : []);
+      if (live.length > 0)
+        this.modelCatalog = live;
     }
     const { name, free } = modelDisplayName(model, this.modelCatalog);
     const label = free ? `\u{1F916} ${name} \xB7 ${t("settings.modelFree")}` : `\u{1F916} ${name}`;
@@ -4761,7 +4951,22 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
         await plugin.saveSettings();
       });
       void this.renderModelOptions(dd, plugin);
-    });
+    }).addButton((btn) => btn.setButtonText(t("settings.modelRefreshBtn")).setTooltip(t("settings.modelRefreshTooltip")).onClick(async () => {
+      btn.setDisabled(true);
+      try {
+        const models = await plugin.refreshModelCatalog();
+        if (models && models.length > 0) {
+          new import_obsidian3.Notice(tF("settings.modelRefreshed", { n: models.length }));
+          this.display();
+        } else {
+          new import_obsidian3.Notice(t("settings.modelRefreshEmpty"));
+        }
+      } catch (e) {
+        new import_obsidian3.Notice(tF("settings.modelRefreshFail", { msg: getErrorMessage(e) }));
+      } finally {
+        btn.setDisabled(false);
+      }
+    }));
     new import_obsidian3.Setting(containerEl).setName(t("tab.heading.injection")).setHeading();
     const noteMarker = tF("marker.currentNote", { path: t("settings.pathExample") });
     const vaultMarker = tF("marker.vault", { path: t("settings.pathExample") });
@@ -4870,11 +5075,12 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
     ).open();
   }
   /**
-   * 默认模型下拉：异步填充模型目录（免费模型加「免费」标注）。
+   * 默认模型下拉：优先使用 P4 实时目录（ACP 握手/config update），为空时回退本地缓存。
    * getModelCatalog 内部已保证不抛（读取失败回退静态清单），故无需 try/catch。
    */
   async renderModelOptions(dd, plugin) {
-    const models = await getModelCatalog();
+    const live = normalizeModelCatalog(plugin.settings.modelCatalog);
+    const models = live.length > 0 ? live : await getModelCatalog();
     for (const m of models) {
       const label = m.free ? `${m.name} \xB7 ${t("settings.modelFree")}` : m.name;
       dd.addOption(m.id, label);
@@ -5115,6 +5321,7 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
   constructor() {
     super(...arguments);
     this.chatView = null;
+    this.settingTab = null;
   }
   async onload() {
     try {
@@ -5126,6 +5333,9 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
       this.api.setTransportMode(this.settings.transportMode);
       this.api.setAcpPermissionMode(this.settings.acpPermissionMode);
       this.api.setAcpModel(this.settings.defaultModel);
+      this.api.onModelCatalog = (models) => {
+        void this.applyModelCatalog(models);
+      };
       this.registerView(
         VIEW_TYPE_CHAT,
         (leaf) => {
@@ -5173,7 +5383,8 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
           });
         })
       );
-      this.addSettingTab(new BuddyBridgeSettingTab(this.app, this));
+      this.settingTab = new BuddyBridgeSettingTab(this.app, this);
+      this.addSettingTab(this.settingTab);
       this.applyPrimaryColor();
       this.applyFontSize();
     } catch (e) {
@@ -5182,8 +5393,53 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
     }
   }
   onunload() {
+    this.api.onModelCatalog = null;
     this.api.cancel();
     this.api.disposeAcp();
+  }
+  /**
+   * P4：收到实时模型目录 → 归一化、去重后持久化，并刷新已打开的聊天模型条/设置页。
+   * 由 ACP session/new 与 config_option_update 触发；config 更新可能频繁，故先比较再写盘。
+   */
+  async applyModelCatalog(models) {
+    var _a, _b, _c;
+    const normalized = normalizeModelCatalog(models);
+    if (normalized.length === 0)
+      return;
+    if (JSON.stringify(normalized) === JSON.stringify(this.settings.modelCatalog))
+      return;
+    this.settings.modelCatalog = normalized;
+    this.settings.modelCatalogUpdatedAt = Date.now();
+    try {
+      const data = normalizePersistedData(await this.loadData());
+      data.settings = this.settings;
+      await this.saveData(data);
+    } catch (e) {
+      console.error("[BB] \u4FDD\u5B58\u6A21\u578B\u76EE\u5F55\u5931\u8D25:", e);
+      return;
+    }
+    try {
+      (_a = this.chatView) == null ? void 0 : _a.updateModelBar();
+    } catch (e) {
+      console.error("[BB] \u5237\u65B0\u6A21\u578B\u6307\u793A\u5668\u5931\u8D25:", e);
+    }
+    try {
+      if ((_c = (_b = this.settingTab) == null ? void 0 : _b.containerEl) == null ? void 0 : _c.isConnected) {
+        this.settingTab.display();
+      }
+    } catch (e) {
+      console.error("[BB] \u5237\u65B0\u8BBE\u7F6E\u9875\u5931\u8D25:", e);
+    }
+  }
+  /** P4：拉取实时模型目录（只握手 + session/new，不耗模型额度），供设置页刷新/聊天页懒加载。 */
+  async refreshModelCatalog() {
+    const vaultPath = this.app.vault.adapter.basePath;
+    const models = await this.api.refreshModelCatalog(vaultPath);
+    if (models && models.length > 0) {
+      await this.applyModelCatalog(models);
+      return models;
+    }
+    return null;
   }
   async activateView() {
     try {

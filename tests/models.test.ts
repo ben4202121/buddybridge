@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getModelCatalog, parseCredits, STATIC_MODEL_IDS, localStorageDir, modelDisplayName, type ModelInfo } from '../src/models';
+import { getModelCatalog, parseCredits, normalizeModelCatalog, STATIC_MODEL_IDS, localStorageDir, modelDisplayName, type ModelInfo } from '../src/models';
 
 // fixture 形状仿照 CLI 配置 ~/.codebuddy/local_storage/entry_*.info 的结构（userId 为占位假值）。
 const REAL_CONFIG = [{
@@ -144,5 +144,47 @@ describe('modelDisplayName (v2.6.0 会话模型指示器)', () => {
 
     it('未命中 → 回退 id 本身 + 非免费', () => {
         expect(modelDisplayName('unknown-model', catalog)).toEqual({ name: 'unknown-model', free: false });
+    });
+});
+
+describe('normalizeModelCatalog（P4 实时目录归一化）', () => {
+    it('credits 字符串 → 数值 + free + maxInputTokens + source', () => {
+        const out = normalizeModelCatalog([
+            { id: 'hy4flash-free', name: 'Hy4 flash', credits: 'x0.00 credits', maxInputTokens: 960000, source: 'acp' },
+            { id: 'hy4std', name: 'Hy4', credits: 'x0.29 credits', maxInputTokens: 960000, source: 'acp' },
+        ]);
+        expect(out).toEqual([
+            { id: 'hy4flash-free', name: 'Hy4 flash', free: true, credits: 0, maxInputTokens: 960000, source: 'acp' },
+            { id: 'hy4std', name: 'Hy4', free: false, credits: 0.29, maxInputTokens: 960000, source: 'acp' },
+        ]);
+    });
+
+    it('数值 credits 优先，并按 credits 重算 free（不信任旧 free）', () => {
+        const out = normalizeModelCatalog([
+            { id: 'a', name: 'A', credits: 0, free: false },
+            { id: 'b', name: 'B', credits: 0.5, free: true },
+        ]);
+        expect(out.map((m) => [m.id, m.free])).toEqual([['a', true], ['b', false]]);
+    });
+
+    it('按 id 去重、过滤非法项、name 缺失回落 id', () => {
+        const out = normalizeModelCatalog([
+            { id: 'a', name: 'A' },
+            { id: 'a', name: 'A2' },
+            { name: 'no-id' },
+            null,
+            'x',
+            { id: 'b' },
+        ]);
+        expect(out).toEqual([
+            { id: 'a', name: 'A', free: false },
+            { id: 'b', name: 'b', free: false },
+        ]);
+    });
+
+    it('非数组 → []', () => {
+        expect(normalizeModelCatalog(null)).toEqual([]);
+        expect(normalizeModelCatalog({})).toEqual([]);
+        expect(normalizeModelCatalog('x')).toEqual([]);
     });
 });

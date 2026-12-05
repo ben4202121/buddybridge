@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { getErrorMessage, getNumber, getString, isObject } from './types';
 import { AcpSessionManager } from './acp/manager';
 import { isAuthFailureMessage, isAuthFailureText } from './chat/auth';
+import type { ModelInfo } from './models';
 
 const TIMEOUT = 60_000; // 60 秒空闲超时：连续无输出即判卡死（v2.7.1 由固定总超时改为空闲超时）
 
@@ -629,6 +630,9 @@ export class BuddyBridgeAPI {
      */
     onPermissionCancelled: ((toolName: string) => void) | null = null;
 
+    /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
+    onModelCatalog: ((models: ModelInfo[]) => void) | null = null;
+
     /** 手动指定 Node.js 路径（设置项 nodePath）；留空则自动检测。 */
     setNodePath(p: string): void {
         const next = p || '';
@@ -686,6 +690,32 @@ export class BuddyBridgeAPI {
         this.acp = null;
     }
 
+    /**
+     * P4：拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
+     * 已有 ACP manager 则复用它；print 模式用临时 manager，用完即销毁。
+     * 失败抛错，由设置页/聊天页捕获并提示。
+     */
+    async refreshModelCatalog(vaultPath?: string): Promise<ModelInfo[] | null> {
+        if (this.acp) {
+            return this.acp.fetchModelCatalog(vaultPath);
+        }
+        const temp = new AcpSessionManager({
+            scriptPath: this.scriptPath,
+            nodePath: this.nodePath,
+            permissionMode: this.acpPermissionMode,
+            model: this.defaultModel,
+            timeoutMs: this.timeout,
+            onModelCatalog: (models: ModelInfo[]) => {
+                this.onModelCatalog?.(models);
+            },
+        });
+        try {
+            return await temp.fetchModelCatalog(vaultPath);
+        } finally {
+            temp.dispose();
+        }
+    }
+
     generateId(): string {
         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
             const r: number = (Math.random() * 16) | 0;
@@ -707,6 +737,9 @@ export class BuddyBridgeAPI {
                     timeoutMs: this.timeout,
                     onPermissionCancelled: (toolName: string) => {
                         this.onPermissionCancelled?.(toolName);
+                    },
+                    onModelCatalog: (models: ModelInfo[]) => {
+                        this.onModelCatalog?.(models);
                     },
                 });
             }

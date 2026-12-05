@@ -513,3 +513,165 @@ describe('AcpSessionManager 权限请求兜底', () => {
         }
     });
 });
+
+// ==================== P4：实时模型目录 + 热切换 ====================
+
+describe('AcpSessionManager P4 模型热切换', () => {
+    it('模型变更优先 session/set_config_option，不重启进程', async () => {
+        const { server, spawnMock } = createFakeAcp({
+            onRequest: (req, respond) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({
+                            sessionId: 'acp-switch-1',
+                            models: { availableModels: [{ modelId: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits', _meta: { credits: 'x0.00 credits' } }] },
+                        });
+                        return;
+                    case 'session/set_config_option':
+                        respond({ configOptions: [{ id: 'model', currentValue: req.params.value }] });
+                        return;
+                    case 'session/prompt':
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+            model: 'hy4flash-free',
+        });
+        try {
+            await drain(manager.sendMessage('sess-switch', 'one', '/v'));
+            manager.setModel('hy4std');
+            await drain(manager.sendMessage('sess-switch', 'two', '/v'));
+
+            expect(spawnMock.mock.calls.length).toBe(1);
+            const setReq = server.requests.find((r) => r.method === 'session/set_config_option') as any;
+            expect(setReq).toBeTruthy();
+            expect(setReq.params).toEqual({ sessionId: 'acp-switch-1', configId: 'model', value: 'hy4std' });
+            expect(server.requests.filter((r) => r.method === 'session/prompt').length).toBe(2);
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+
+    it('set_config_option 不支持 → 回退重建进程，新进程带新 --model', async () => {
+        let seq = 0;
+        const { server, spawnMock } = createFakeAcp({
+            onRequest: (req, respond) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: `acp-fb-${++seq}` });
+                        return;
+                    case 'session/load':
+                        respond({ sessionId: req.params.sessionId });
+                        return;
+                    case 'session/set_config_option':
+                        respond(undefined, { code: -32601, message: 'Method not found' });
+                        return;
+                    case 'session/prompt':
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+            model: 'hy4flash-free',
+        });
+        try {
+            await drain(manager.sendMessage('sess-fb', 'one', '/v'));
+            manager.setModel('hy4std');
+            await drain(manager.sendMessage('sess-fb', 'two', '/v'));
+
+            expect(spawnMock.mock.calls.length).toBe(2);
+            const args2 = spawnMock.mock.calls[1][1] as string[];
+            expect(args2).toContain('--model');
+            expect(args2[args2.indexOf('--model') + 1]).toBe('hy4std');
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});
+
+describe('AcpSessionManager P4 目录回调与单独拉取', () => {
+    it('session/new 与 config_option_update → onModelCatalog', async () => {
+        const catalogs: any[] = [];
+        const { server } = createFakeAcp({
+            onRequest: (req, respond, emit) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({
+                            sessionId: 'acp-cat',
+                            models: { availableModels: [{ modelId: 'hy4flash-free', name: 'Hy4 flash', description: 'x0.00 credits', _meta: { credits: 'x0.00 credits' } }] },
+                        });
+                        return;
+                    case 'session/prompt':
+                        emit(sessionUpdate({
+                            sessionUpdate: 'config_option_update',
+                            configOptions: [{ id: 'model', options: [{ value: 'hy4std', name: 'Hy4', description: 'x0.29 credits' }] }],
+                        }));
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+            onModelCatalog: (m) => catalogs.push(m),
+        });
+        try {
+            await drain(manager.sendMessage('sess-cat', 'hi', '/v'));
+            expect(catalogs.length).toBeGreaterThanOrEqual(2);
+            expect(catalogs[0][0]).toMatchObject({ id: 'hy4flash-free', free: true, source: 'acp' });
+            expect(catalogs[1][0]).toMatchObject({ id: 'hy4std', free: false, credits: 0.29 });
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+
+    it('fetchModelCatalog：只握手 + session/new，返回目录', async () => {
+        const { server, spawnMock } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+                if (req.method === 'session/new') {
+                    respond({
+                        sessionId: 'acp-fetch',
+                        models: { availableModels: [{ modelId: 'x', name: 'X', description: 'x0.00 credits' }] },
+                    });
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+        });
+        try {
+            const models = await manager.fetchModelCatalog('/v');
+            expect(models?.[0]).toMatchObject({ id: 'x', name: 'X', free: true, source: 'acp' });
+            expect(spawnMock.mock.calls.length).toBe(1);
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});

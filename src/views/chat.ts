@@ -7,7 +7,7 @@ import { buildPromptContext, buildDedupedPrompt, encodeLineSeparators, type Prom
 import { buildSkillInjection } from '../skills';
 import { buildLlmWikiInjection } from '../llm-wiki';
 import { t, tF } from '../i18n';
-import { getModelCatalog, modelDisplayName, type ModelInfo } from '../models';
+import { getModelCatalog, normalizeModelCatalog, modelDisplayName, type ModelInfo } from '../models';
 import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
@@ -387,6 +387,18 @@ export class BuddyBridgeChatView extends ItemView {
             await this.loadConversations(conversations);
         } catch (e) {
             console.error('[BB] 加载历史对话失败:', e);
+        }
+
+        // P4：实时模型目录为空或过期（>24h）时后台拉一次（只握手 + session/new，不耗模型额度）。
+        // 失败静默记录日志，不打扰用户；成功会经 main.applyModelCatalog 持久化并刷新模型条。
+        const settings = this.pluginSettings;
+        const catalogAge = Date.now() - (settings?.modelCatalogUpdatedAt ?? 0);
+        if ((settings?.modelCatalog?.length ?? 0) === 0 || catalogAge > 24 * 60 * 60 * 1000) {
+            void this.api.refreshModelCatalog(this.vaultPath)
+                .then((models) => {
+                    if (models && models.length > 0) this.updateModelBar();
+                })
+                .catch((e) => console.log('[BB] 刷新模型目录失败:', getErrorMessage(e)));
         }
     }
 
@@ -1829,7 +1841,11 @@ export class BuddyBridgeChatView extends ItemView {
             return;
         }
         if (!this.modelCatalog) {
-            this.modelCatalog = await getModelCatalog();
+            const live = normalizeModelCatalog(this.pluginSettings?.modelCatalog ?? []);
+            this.modelCatalog = live.length > 0 ? live : await getModelCatalog();
+        } else {
+            const live = normalizeModelCatalog(this.pluginSettings?.modelCatalog ?? []);
+            if (live.length > 0) this.modelCatalog = live;
         }
         const { name, free } = modelDisplayName(model, this.modelCatalog);
         const label = free ? `🤖 ${name} · ${t('settings.modelFree')}` : `🤖 ${name}`;
