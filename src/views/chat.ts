@@ -1,7 +1,11 @@
 import { ItemView, Notice, MarkdownRenderer, Component, setIcon, TFile } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
+import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { ConversationManager } from '../chat/manager';
-import { BuddyBridgeAPI, isStartupBanner, usagePercent, usageLevel, classifyCliPath, getConfigDirEnvWarning, type UsageInfo } from '../api';
+import { BuddyBridgeAPI, isStartupBanner, usagePercent, usageLevel, classifyCliPath, getConfigDirEnvWarning, findNodeExecutable, type UsageInfo } from '../api';
 import { getErrorMessage, DEFAULT_SETTINGS, type Conversation, ChatMessage, MessagePart, BuddyBridgeSettings } from '../types';
 import { buildPromptContext, buildDedupedPrompt, encodeLineSeparators, type PromptContextState, type AttachedFile } from '../context';
 import { buildSkillInjection } from '../skills';
@@ -13,6 +17,20 @@ import { isGatewayEmptyStream } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
 import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
+import { LoginGuideModal } from './login-guide';
+import {
+    buildCliLaunchCommand,
+    buildWindowsInvocation,
+    detectWindowsTerminal,
+    buildCommandFileContent,
+    buildAppleScript,
+    buildPosixCommand,
+    stripLoginEnv,
+    findLoginEnvOverrides,
+    isBundledCli,
+    fallbackLaunchDisplay,
+    type CliLaunchCommand,
+} from '../login-assist';
 
 export const VIEW_TYPE_CHAT = "buddybridge-panel";
 
@@ -67,7 +85,11 @@ export class BuddyBridgeChatView extends ItemView {
     private loginBannerShownAt: number | null = null;
     private initSetupBtn!: HTMLButtonElement;
     private initReloginBtn!: HTMLButtonElement;
+    /** 登录向导入口（relogin 模式主按钮）。 */
+    private initLoginGuideBtn!: HTMLButtonElement;
     private initRetestBtn!: HTMLButtonElement;
+    /** 登录向导首次打开的本地时间：用于日志检测起点（不早于横幅时间）。 */
+    private loginGuideShownAt: number | null = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     private initPollTimer: number | null = null;
     private commandDropdown!: HTMLElement | null;
@@ -258,6 +280,17 @@ export class BuddyBridgeChatView extends ItemView {
             cls: 'buddybridge-init-banner-command buddybridge-hidden',
         });
         const initActions = this.initBanner.createDiv({ cls: 'buddybridge-init-banner-actions' });
+
+        // relogin 模式主按钮：登录向导（普通用户不需要懂终端/斜杠命令）
+        this.initLoginGuideBtn = initActions.createEl('button', {
+            text: t('init.reloginGuideBtn'),
+            cls: 'mod-cta buddybridge-init-login-guide-btn buddybridge-hidden',
+        });
+        this.initLoginGuideBtn.onclick = (e: MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void this.openLoginGuide();
+        };
 
         this.initSetupBtn = initActions.createEl('button', {
             text: t('init.copyBtn'),
@@ -817,6 +850,10 @@ export class BuddyBridgeChatView extends ItemView {
             if (relogin) this.initReloginBtn.removeClass('buddybridge-hidden');
             else this.initReloginBtn.addClass('buddybridge-hidden');
         }
+        if (this.initLoginGuideBtn) {
+            if (relogin) this.initLoginGuideBtn.removeClass('buddybridge-hidden');
+            else this.initLoginGuideBtn.addClass('buddybridge-hidden');
+        }
     }
 
     /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
@@ -910,12 +947,12 @@ export class BuddyBridgeChatView extends ItemView {
      * 独立终端很关键：WorkBuddy 内置终端会注入 CODEBUDDY_CONFIG_DIR，导致登录写到错误目录。
      */
     private buildLoginCommand(): string {
-        const settings = this.pluginSettings;
-        const cli = settings?.codebuddyPath?.trim() || '';
-        if (!cli) return 'codebuddy';
-        if (/\.(cmd|exe|bat)$/i.test(cli)) return `"${cli}"`;
-        const node = settings?.nodePath?.trim() || 'node';
-        return `"${node}" "${cli}"`;
+        // 第 1 条：GUI 终端不继承 shell PATH → 必须用 api 解析出的完整路径；
+        // 裸脚本用完整 node 路径执行（buildCliLaunchCommand 复刻 spawn 三分支）。
+        const cli = this.api.getCodebuddyPath();
+        const nodePath = (this.pluginSettings?.nodePath || findNodeExecutable() || '').trim();
+        const launch = buildCliLaunchCommand(cli, nodePath);
+        return launch?.display ?? fallbackLaunchDisplay(cli);
     }
 
     private async copyLoginCommand(): Promise<void> {
@@ -927,6 +964,148 @@ export class BuddyBridgeChatView extends ItemView {
             console.error('[BB] 复制登录命令失败:', e);
             new Notice(t('init.copyFail'));
         }
+    }
+
+    private currentEnv(): Record<string, string | undefined> {
+        try {
+            return ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {});
+        } catch {
+            return {};
+        }
+    }
+
+    /**
+     * 打开登录向导（普通用户入口）：
+     * - 内置 lite CLI 不显示向导（没有可用登录入口），走「安装官方 CLI」引导；
+     * - 有 CODEBUDDY_API_KEY/AUTH_TOKEN 时在向导里警告（会覆盖交互登录）；
+     * - 检测成功时销毁旧 ACP 进程（长连接仍持旧凭据）。
+     */
+    private async openLoginGuide(): Promise<void> {
+        const cli = this.api.getCodebuddyPath();
+        if (isBundledCli(cli)) {
+            this.showInitBanner();
+            new Notice(t('error.hintBundledCli'));
+            return;
+        }
+        const nodePath = (this.pluginSettings?.nodePath || findNodeExecutable() || '').trim();
+        const launch = buildCliLaunchCommand(cli, nodePath);
+        let overrides: string[] = [];
+        try {
+            overrides = findLoginEnvOverrides(this.currentEnv(), await readCliSettings());
+        } catch { /* 读配置失败不阻塞向导 */ }
+
+        this.loginGuideShownAt = Date.now();
+        new LoginGuideModal(this.app, {
+            commandDisplay: launch?.display ?? fallbackLaunchDisplay(cli),
+            authEnvOverrides: overrides,
+            onLaunch: () => this.launchLoginTerminal(launch),
+            onDetect: async () => {
+                const since = this.loginBannerShownAt ?? this.loginGuideShownAt ?? Date.now();
+                const ok = await hasLoginEventSince(since);
+                if (ok) {
+                    // 第 6 条：旧 ACP 进程可能仍持旧凭据，销毁后下一条消息用新凭据重连
+                    this.api.disposeAcp();
+                    this.hideInitBanner();
+                }
+                return ok;
+            },
+            onCopy: (text) => this.copyToClipboard(text),
+        }).open();
+    }
+
+    /**
+     * 用系统终端打开 CLI（第 3/4 条）：
+     * - Windows：优先 wt.exe，失败回退 cmd /c start "" cmd /k <完整 argv>；
+     * - macOS：优先临时 .command + open（不触发 TCC），AppleScript 备选；
+     * - Linux：best-effort 常见终端，全部失败则回退复制命令。
+     */
+    private async launchLoginTerminal(launch: CliLaunchCommand | null): Promise<{ ok: boolean; message?: string }> {
+        if (!launch) {
+            return { ok: false, message: t('loginGuide.noLaunch') };
+        }
+        const env = stripLoginEnv(this.currentEnv()) as NodeJS.ProcessEnv;
+        try {
+            if (process.platform === 'win32') {
+                const hasWt = detectWindowsTerminal(this.currentEnv(), fs.existsSync);
+                if (hasWt) {
+                    const wt = buildWindowsInvocation(launch, true);
+                    if (await this.spawnDetached(wt.file, wt.args, env)) return { ok: true };
+                }
+                const cmd = buildWindowsInvocation(launch, false);
+                if (await this.spawnDetached(cmd.file, cmd.args, env)) return { ok: true };
+                return { ok: false, message: t('loginGuide.openFailWin') };
+            }
+
+            if (process.platform === 'darwin') {
+                let commandFile = '';
+                try {
+                    commandFile = path.join(os.tmpdir(), `buddybridge-login-${Date.now()}.command`);
+                    fs.writeFileSync(commandFile, buildCommandFileContent(launch.argv), { mode: 0o755 });
+                } catch (e) {
+                    console.error('[BB] 写入 .command 失败:', e);
+                }
+                if (commandFile && await this.runCommand('open', [commandFile])) {
+                    // open 只负责交给 Terminal；文件保留 60s 供其读取后清理
+                    setTimeout(() => {
+                        try { fs.unlinkSync(commandFile); } catch { /* ignore */ }
+                    }, 60_000).unref?.();
+                    return { ok: true };
+                }
+                // 备选：AppleScript（会触发「Obsidian 想控制 Terminal」的自动化授权）
+                if (await this.runCommand('osascript', ['-e', buildAppleScript(launch.argv)])) {
+                    return { ok: true };
+                }
+                return { ok: false, message: t('loginGuide.openFailMac') };
+            }
+
+            const command = buildPosixCommand(launch.argv);
+            const attempts: Array<[string, string[]]> = [
+                ['x-terminal-emulator', ['-e', command]],
+                ['gnome-terminal', ['--', ...launch.argv]],
+                ['konsole', ['-e', ...launch.argv]],
+                ['xterm', ['-e', ...launch.argv]],
+            ];
+            for (const [file, args] of attempts) {
+                if (await this.spawnDetached(file, args, env)) return { ok: true };
+            }
+            return { ok: false, message: t('loginGuide.openFailLinux') };
+        } catch (e) {
+            return { ok: false, message: getErrorMessage(e) };
+        }
+    }
+
+    /** spawn 一个 detached 进程；只在真正 spawn 成功时返回 true（ENOENT 等 → false）。 */
+    private spawnDetached(file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<boolean> {
+        return new Promise((resolve) => {
+            try {
+                const child = spawn(file, args, {
+                    detached: true,
+                    stdio: 'ignore',
+                    env,
+                    windowsHide: false,
+                });
+                child.once('error', () => resolve(false));
+                child.once('spawn', () => {
+                    child.unref();
+                    resolve(true);
+                });
+            } catch {
+                resolve(false);
+            }
+        });
+    }
+
+    /** 运行短命令并等待退出码（macOS open/osascript 需要看真实结果，不能只看 spawn 成功）。 */
+    private runCommand(file: string, args: string[]): Promise<boolean> {
+        return new Promise((resolve) => {
+            try {
+                const child = spawn(file, args, { stdio: 'ignore', windowsHide: true });
+                child.once('error', () => resolve(false));
+                child.once('close', (code) => resolve(code === 0));
+            } catch {
+                resolve(false);
+            }
+        });
     }
 
     /** 打开 WorkBuddy：优先用 Electron shell.openPath 打开安装 exe（常见路径），找不到再 fallback 到可辨识的 URL。 */

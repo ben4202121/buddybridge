@@ -1,0 +1,187 @@
+// ==================== 登录向导辅助（P2 引导式登录 v2） ====================
+//
+// 背景：CLI 2.187 的 `/login` 只能作为 CLI **界面内**的斜杠命令；作为命令行参数会被当成
+// 普通提问发给模型。插件无法自动化 TUI，所以只能尽量把「用户要做的两步」变简单：
+//   1. 用解析出来的**完整 CLI 路径**（绝不裸 codebuddy）打开一个终端窗口；
+//   2. 自动把 `/login` 放进剪贴板，用户粘贴 + 回车。
+//
+// 本模块只放纯函数（命令构造 / 引号 / 环境变量处理），便于单测；
+// 实际 spawn 终端、写 .command 文件等 IO 在 views/chat.ts。
+
+import * as path from 'path';
+import { classifyCliPath, findNodeExecutable, isBareFallback, isWindowsWrapper } from './api';
+import { isObject } from './types';
+
+/** GUI 启动的终端通常不继承 shell PATH：这些凭据/配置环境变量会干扰终端登录。 */
+export const LOGIN_ENV_KEYS = [
+    'CODEBUDDY_API_KEY',
+    'CODEBUDDY_AUTH_TOKEN',
+    'CODEBUDDY_CONFIG_DIR',
+    'WORKBUDDY_CONFIG_DIR',
+] as const;
+
+/** 只提示「可能导致登录不生效」的凭据类变量（配置目录另行处理）。 */
+const AUTH_OVERRIDE_KEYS = ['CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN'] as const;
+
+export type LaunchPlatform = 'win32' | 'darwin' | 'linux';
+
+export interface CliLaunchCommand {
+    /** raw argv（不含 shell 引号），供 spawn 使用 */
+    argv: string[];
+    /** 展示/复制用的命令字符串（按平台加引号） */
+    display: string;
+    /** 是否经由 node 启动（裸脚本） */
+    viaNode: boolean;
+}
+
+/**
+ * Windows 路径引号：**只在外面加双引号，不在引号内做 ^ 转义**。
+ * cmd 在双引号内对 & | < > ^ 按字面处理；额外 ^ 会进入路径（v2.7.3 的 .cmd 引号坑）。
+ */
+export function quoteWindowsPath(p: string): string {
+    return `"${p}"`;
+}
+
+/** POSIX 路径引号：单引号 + 转义内部单引号，空格/括号/&/^/中文全部安全。 */
+export function quotePosixPath(p: string): string {
+    return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+function formatArgv(argv: string[], platform: LaunchPlatform): string {
+    const quote = platform === 'win32' ? quoteWindowsPath : quotePosixPath;
+    return argv.map(quote).join(' ');
+}
+
+/**
+ * 构造「启动 CLI」的 argv/展示命令，复刻 api.ts 的三分支：
+ * - .cmd/.exe/.bat → 直接执行（完整路径，双引号）；
+ * - 裸脚本（无扩展名 / .js）→ node + 脚本；
+ * - 兜底/非绝对路径 → **拒绝**（GUI 终端没有 shell PATH，裸命令不可靠）。
+ * node 也必须是完整路径；`findNodeExecutable()` 返回裸 'node' 时同样拒绝。
+ */
+export function buildCliLaunchCommand(
+    scriptPath: string,
+    nodePath?: string,
+    platform: LaunchPlatform = process.platform as LaunchPlatform,
+): CliLaunchCommand | null {
+    const cli = scriptPath.trim();
+    if (!cli || isBareFallback(cli)) return null;
+
+    if (isWindowsWrapper(cli)) {
+        const argv = [cli];
+        return { argv, display: formatArgv(argv, platform), viaNode: false };
+    }
+
+    const node = (nodePath?.trim() || findNodeExecutable() || '').trim();
+    if (!node || node === 'node' || isBareFallback(node)) {
+        // GUI 终端缺少 PATH：不接受裸 node
+        return null;
+    }
+    const argv = [node, cli];
+    return { argv, display: formatArgv(argv, platform), viaNode: true };
+}
+
+/** Windows 终端启动计划：有 Windows Terminal 用 wt，否则 cmd /c start "" cmd /k ... */
+export interface WindowsTerminalInvocation {
+    file: string;
+    args: string[];
+    display: string;
+}
+
+export function buildWindowsInvocation(
+    launch: CliLaunchCommand,
+    hasWindowsTerminal: boolean,
+): WindowsTerminalInvocation {
+    if (hasWindowsTerminal) {
+        const args = ['cmd.exe', '/k', ...launch.argv];
+        return {
+            file: 'wt.exe',
+            args,
+            display: ['wt.exe', 'cmd.exe', '/k', launch.display].join(' '),
+        };
+    }
+    const args = ['/c', 'start', '', 'cmd.exe', '/k', ...launch.argv];
+    return {
+        file: 'cmd.exe',
+        args,
+        // start 的标题参数是空串，join 会丢成双空格；显式写成 ""
+        display: `cmd.exe /c start "" cmd.exe /k ${launch.display}`,
+    };
+}
+
+/** 检测 Windows Terminal 是否存在（注入 exists 便于单测；EXE 是 App Execution Alias）。 */
+export function detectWindowsTerminal(
+    env: Record<string, string | undefined>,
+    exists: (p: string) => boolean,
+): boolean {
+    const localAppData = env.LOCALAPPDATA;
+    if (!localAppData) return false;
+    // Windows 路径必须用 win32.join：单测可能跑在 macOS/Linux 上
+    return exists(path.win32.join(localAppData, 'Microsoft', 'WindowsApps', 'wt.exe'));
+}
+
+/** POSIX（sh）下可直接执行的命令串（含引号）。 */
+export function buildPosixCommand(argv: string[]): string {
+    return argv.map(quotePosixPath).join(' ');
+}
+
+/**
+ * macOS 优先方案：写一个临时 .command 文件再 `open`，不触发「Obsidian 想控制 Terminal」
+ * 的自动化（TCC）授权；AppleScript 只作为备选。
+ */
+export function buildCommandFileContent(argv: string[]): string {
+    return `#!/bin/sh\n# BuddyBridge CodeBuddy CLI login\n${buildPosixCommand(argv)}\n`;
+}
+
+/** macOS 备选方案：AppleScript 让 Terminal 执行命令（会触发 TCC 自动化授权）。 */
+export function buildAppleScript(argv: string[]): string {
+    const command = buildPosixCommand(argv).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `tell application "Terminal"\n  do script "${command}"\n  activate\nend tell`;
+}
+
+/**
+ * 检测会覆盖终端登录的凭据环境变量：
+ * - 进程环境里的 CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN；
+ * - `~/.codebuddy/settings.json` 的 env 字段里配置的同名变量（CLI 自己也读）。
+ * 返回给用户看的变量名列表（settings.json 的会标注来源）。
+ */
+export function findLoginEnvOverrides(env: Record<string, string | undefined>, cliSettings: unknown): string[] {
+    const found: string[] = [];
+    for (const key of AUTH_OVERRIDE_KEYS) {
+        if (env[key]) found.push(key);
+    }
+    const settingsEnv = isObject(cliSettings) && isObject(cliSettings.env) ? cliSettings.env : null;
+    if (settingsEnv) {
+        for (const key of AUTH_OVERRIDE_KEYS) {
+            const value = settingsEnv[key];
+            if (typeof value === 'string' && value.trim().length > 0) {
+                found.push(`${key}（settings.json）`);
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * 为「登录终端」剥离凭据/配置目录环境变量：
+ * - API Key/Auth Token 会让 CLI 不走交互登录；
+ * - CODEBUDDY_CONFIG_DIR 会读错登录目录（WorkBuddy 注入的典型坑）。
+ * 只影响本次 spawn 的终端，不改用户系统环境。
+ */
+export function stripLoginEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+    const copy: Record<string, string | undefined> = { ...env };
+    for (const key of LOGIN_ENV_KEYS) {
+        delete copy[key];
+    }
+    return copy;
+}
+
+/** 内置 lite CLI 没有可用的登录入口：不显示登录向导，走「安装官方 CLI」引导。 */
+export function isBundledCli(scriptPath: string): boolean {
+    return classifyCliPath(scriptPath) === 'bundled';
+}
+
+/** 展示用：终端启动命令（未解析出完整路径时的回退文案）。 */
+export function fallbackLaunchDisplay(scriptPath: string): string {
+    return scriptPath ? scriptPath : 'codebuddy';
+}

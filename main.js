@@ -37,7 +37,7 @@ __export(main_exports, {
   default: () => BuddyBridgePlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/api.ts
 var import_child_process2 = require("child_process");
@@ -1962,7 +1962,11 @@ var BuddyBridgeAPI = class {
 };
 
 // src/views/chat.ts
-var import_obsidian = require("obsidian");
+var import_obsidian2 = require("obsidian");
+var import_child_process3 = require("child_process");
+var fs2 = __toESM(require("fs"));
+var os = __toESM(require("os"));
+var path3 = __toESM(require("path"));
 
 // src/chat/manager.ts
 var ConversationManager = class {
@@ -2187,12 +2191,12 @@ var ConversationManager = class {
     return added.length;
   }
   /** 从指定会话移除一个附加文件（P2.4），持久化。 */
-  detachFile(convId, path2) {
+  detachFile(convId, path4) {
     const conv = this.conversations.get(convId);
     if (!conv)
       return false;
     const before = conv.attachedFiles.length;
-    conv.attachedFiles = conv.attachedFiles.filter((p) => p !== path2);
+    conv.attachedFiles = conv.attachedFiles.filter((p) => p !== path4);
     if (conv.attachedFiles.length === before)
       return false;
     conv.updatedAt = Date.now();
@@ -2302,11 +2306,11 @@ var ZH = {
   "error.retryAria": "\u91CD\u8BD5\u4E0A\u6B21\u53D1\u9001",
   "error.hintPath": "\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u6B63\u786E\u7684 CodeBuddy \u8DEF\u5F84\uFF0C\u6216\u786E\u8BA4\u5DF2\u5B89\u88C5 WorkBuddy \u684C\u9762\u7248\u3002",
   "error.hintNode": "\u8BF7\u786E\u8BA4 Node.js \u5DF2\u6B63\u786E\u5B89\u88C5\uFF0C\u6216\u8FD0\u884C\u73AF\u5883\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u3002",
-  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy\uFF0C\u767B\u5F55\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u5728\u754C\u9762\u5185\u8F93\u5165 /login \u56DE\u8F66\u91CD\u65B0\u767B\u5F55\u540E\u91CD\u8BD5\u3002",
-  "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u5728\u754C\u9762\u5185\u8F93\u5165 /login \u56DE\u8F66\u91CD\u65B0\u767B\u5F55\uFF0C\u5B8C\u6210\u540E\u91CD\u8BD5\u3002",
+  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy\uFF0C\u767B\u5F55\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u91CD\u65B0\u767B\u5F55\u540E\u91CD\u8BD5\u3002",
+  "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\uFF0C\u6309 3 \u6B65\u5B8C\u6210\uFF08\u7EA6 1 \u5206\u949F\uFF09\u3002",
   "error.hintBundledCli": "\u5F53\u524D\u4F7F\u7528\u7684\u662F WorkBuddy \u5185\u7F6E CLI\uFF0C\u5B83\u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C\u6216\u767B\u5F55\u3002\u8BF7\u5B89\u88C5\u5B98\u65B9\u72EC\u7ACB CLI\uFF1Anpm install -g @tencent-ai/codebuddy-code\uFF0C\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8\u5B83\u5E76\u8F93\u5165 /login \u767B\u5F55\uFF0C\u518D\u628A\u5B83\u7684\u5B8C\u6574\u8DEF\u5F84\u586B\u5230\u8BBE\u7F6E\u91CC\u3002",
   "error.hintEnvPolluted": "\u5F53\u524D\u8FDB\u7A0B\u7EE7\u627F\u4E86 WorkBuddy \u7684\u914D\u7F6E\u76EE\u5F55\u73AF\u5883\u53D8\u91CF\uFF08{dir}\uFF09\uFF0CCLI \u4F1A\u53BB\u9519\u8BEF\u76EE\u5F55\u8BFB\u53D6\u767B\u5F55\u6001\u2014\u2014\u8FD9\u91CC\u62A5\u300C\u672A\u767B\u5F55\u300D\u591A\u534A\u662F\u5047\u8B66\u62A5\u3002\u8BF7\u4ECE\u7CFB\u7EDF\u76F4\u63A5\u542F\u52A8 Obsidian\uFF08\u6216\u79FB\u9664\u8BE5\u73AF\u5883\u53D8\u91CF\uFF09\u540E\u91CD\u8BD5\uFF1B\u82E5\u767B\u5F55\u786E\u5B9E\u8FC7\u671F\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
-  "error.hintNoOutput": "CLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\u3002\u53EF\u80FD\u662F\u767B\u5F55\u5DF2\u5931\u6548\u3001\u8FDB\u7A0B\u88AB\u4E2D\u65AD\u6216\u7F51\u7EDC\u95EE\u9898\uFF1A\u5148\u91CD\u8BD5\u4E00\u6B21\uFF1B\u82E5\u4ECD\u65E0\u56DE\u590D\uFF0C\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8 codebuddy\uFF0C\u8F93\u5165 /login \u91CD\u65B0\u767B\u5F55\u3002",
+  "error.hintNoOutput": "CLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\u3002\u53EF\u80FD\u662F\u767B\u5F55\u5DF2\u5931\u6548\u3001\u8FDB\u7A0B\u88AB\u4E2D\u65AD\u6216\u7F51\u7EDC\u95EE\u9898\uFF1A\u5148\u91CD\u8BD5\u4E00\u6B21\uFF1B\u82E5\u4ECD\u65E0\u56DE\u590D\uFF0C\u70B9\u9876\u90E8\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u91CD\u65B0\u767B\u5F55\u3002",
   "error.hintInit": "\u8FD8\u9700\u8981\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI\uFF08\u590D\u5236\u914D\u7F6E\u63D0\u793A\u8BCD\u5230 WorkBuddy \u6267\u884C\uFF0C\u5B89\u88C5\u5E76\u5B8C\u6210\u767B\u5F55\uFF09\u3002",
   // 档 1 无感初始化 · 引导条（独立 CLI 主线）
   "init.bannerTitle": "BuddyBridge \u9700\u8981\u5148\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI",
@@ -2327,7 +2331,31 @@ var ZH = {
   "init.authFail": "\u6388\u6743\u5931\u8D25\uFF1A{msg}",
   // 登录失效（relogin 模式）
   "init.reloginTitle": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548",
-  "init.reloginDesc": "\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy \u4F1A\u5BFC\u81F4\u767B\u5F55\u8FC7\u671F\u3002\u8BF7\u5728\u72EC\u7ACB\u7EC8\u7AEF\uFF08PowerShell / Terminal\uFF09\u8FD0\u884C\u4E0B\u9762\u8FD9\u6761\u547D\u4EE4\u8FDB\u5165 CLI \u754C\u9762\uFF0C\u7136\u540E\u8F93\u5165 /login \u5E76\u56DE\u8F66\uFF0C\u6309\u63D0\u793A\u5728\u6D4F\u89C8\u5668\u5B8C\u6210\u767B\u5F55\uFF0C\u518D\u70B9\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u3002\uFF08/login \u5FC5\u987B\u662F\u5728 CLI \u754C\u9762\u91CC\u8F93\u5165\u7684\u659C\u6760\u547D\u4EE4\uFF0C\u4E0D\u80FD\u4F5C\u4E3A\u547D\u4EE4\u884C\u53C2\u6570\u3002WorkBuddy \u91CC\u7684\u79EF\u5206\u4E5F\u4E0D\u80FD\u4EE3\u66FF CodeBuddy CLI \u7684\u767B\u5F55\u3002\uFF09",
+  "init.reloginDesc": "\u767B\u5F55\u5DF2\u8FC7\u671F\u3002\u70B9\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u6309 3 \u6B65\u5B8C\u6210\uFF08\u7EA6 1 \u5206\u949F\uFF09\uFF1A\u6253\u5F00\u767B\u5F55\u7A97\u53E3 \u2192 \u5728\u7A97\u53E3\u91CC\u7C98\u8D34 /login \u56DE\u8F66 \u2192 \u6D4F\u89C8\u5668\u6388\u6743\u540E\u81EA\u52A8\u68C0\u6D4B\u3002\u4E5F\u53EF\u4EE5\u590D\u5236\u542F\u52A8\u547D\u4EE4\uFF0C\u81EA\u5DF1\u5728\u72EC\u7ACB\u7EC8\u7AEF\u91CC\u8F93\u5165 /login\u3002",
+  "init.reloginGuideBtn": "\u6253\u5F00\u767B\u5F55\u5411\u5BFC",
+  "loginGuide.title": "\u91CD\u65B0\u767B\u5F55 CodeBuddy CLI",
+  "loginGuide.intro": "CodeBuddy \u7684\u767B\u5F55\u5DF2\u8FC7\u671F\u3002\u6309\u4E0B\u9762 3 \u6B65\u64CD\u4F5C\uFF0C\u7EA6 1 \u5206\u949F\u5B8C\u6210\u3002",
+  "loginGuide.envWarn": "\u68C0\u6D4B\u5230 {keys}\uFF1A\u5B83\u4EEC\u4F1A\u8986\u76D6\u4EA4\u4E92\u767B\u5F55\uFF0C\u53EF\u80FD\u5BFC\u81F4\u767B\u5F55\u770B\u4F3C\u6210\u529F\u4F46\u5B9E\u9645\u65E0\u6548\u3002\u8BF7\u5148\u5728\u7EC8\u7AEF\u73AF\u5883\u6216 CLI \u914D\u7F6E\u4E2D\u79FB\u9664\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
+  "loginGuide.step1Title": "\u2460 \u6253\u5F00\u767B\u5F55\u7A97\u53E3",
+  "loginGuide.openBtn": "\u6253\u5F00\u767B\u5F55\u7A97\u53E3",
+  "loginGuide.openOk": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u5DF2\u590D\u5236 /login\u3002\u8BF7\u5728\u7A97\u53E3\u91CC\u7C98\u8D34\u5E76\u56DE\u8F66\u3002",
+  "loginGuide.openFail": "\u6CA1\u80FD\u81EA\u52A8\u6253\u5F00\u7A97\u53E3\uFF1A{msg}\u3002\u8BF7\u590D\u5236\u4E0B\u9762\u7684\u542F\u52A8\u547D\u4EE4\uFF0C\u81EA\u5DF1\u6253\u5F00\u547D\u4EE4\u884C\u7A97\u53E3\u7C98\u8D34\u8FD0\u884C\u3002",
+  "loginGuide.noLaunch": "\u65E0\u6CD5\u6784\u9020\u5B8C\u6574\u542F\u52A8\u547D\u4EE4\uFF08\u6CA1\u6709\u89E3\u6790\u5230 CLI \u6216 Node \u7684\u5B8C\u6574\u8DEF\u5F84\uFF09\u3002\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u9875\u7684 CodeBuddy \u8DEF\u5F84 / Node \u8DEF\u5F84\u3002",
+  "loginGuide.commandLabel": "\u542F\u52A8\u547D\u4EE4\uFF08\u5907\u7528\uFF0C\u53EF\u590D\u5236\uFF09",
+  "loginGuide.copyCommandBtn": "\u590D\u5236\u542F\u52A8\u547D\u4EE4",
+  "loginGuide.commandCopied": "\u542F\u52A8\u547D\u4EE4\u5DF2\u590D\u5236\u3002",
+  "loginGuide.step2Title": "\u2461 \u5728\u7A97\u53E3\u91CC\u8F93\u5165 /login",
+  "loginGuide.step2Detail": "\u5728\u6253\u5F00\u7684\u547D\u4EE4\u884C\u7A97\u53E3\u91CC\uFF0C\u7C98\u8D34 /login \u540E\u56DE\u8F66\u3002\u82E5 CLI \u8BE2\u95EE \u201CDo you trust the files in this folder?\u201D\uFF0C\u76F4\u63A5\u6309\u56DE\u8F66\uFF08\u9ED8\u8BA4\u4FE1\u4EFB\u5F53\u524D\u6587\u4EF6\u5939\uFF09\u3002\u6D4F\u89C8\u5668\u4F1A\u5F39\u51FA\u6388\u6743\u9875\uFF0C\u8BF7\u5728 5 \u5206\u949F\u5185\u5B8C\u6210\uFF1B\u7A97\u53E3\u5148\u4E0D\u8981\u5173\u3002",
+  "loginGuide.copyLoginBtn": "\u590D\u5236 /login",
+  "loginGuide.loginCopied": "\u5DF2\u590D\u5236 /login\u3002\u8BF7\u7C98\u8D34\u5230 CLI \u7A97\u53E3\u540E\u56DE\u8F66\u3002",
+  "loginGuide.step3Title": "\u2462 \u5B8C\u6210\u6D4F\u89C8\u5668\u6388\u6743\u540E\uFF0C\u70B9\u8FD9\u91CC\u68C0\u6D4B",
+  "loginGuide.detectBtn": "\u68C0\u6D4B\u767B\u5F55",
+  "loginGuide.detected": "\u68C0\u6D4B\u5230\u767B\u5F55\u6210\u529F\uFF0CCodeBuddy CLI \u5DF2\u6062\u590D\u3002",
+  "loginGuide.notDetected": "\u8FD8\u6CA1\u68C0\u6D4B\u5230\u767B\u5F55\u6210\u529F\u3002\u8BF7\u786E\u8BA4\u5DF2\u7C98\u8D34 /login \u5E76\u56DE\u8F66\u3001\u6D4F\u89C8\u5668\u6388\u6743\u5DF2\u5B8C\u6210\u3001\u7A97\u53E3\u6CA1\u6709\u5173\u95ED\u3002",
+  "loginGuide.waiting": "\u7B49\u5F85\u6D4F\u89C8\u5668\u6388\u6743\u5B8C\u6210\u2026\uFF08\u4FDD\u6301\u7A97\u53E3\u6253\u5F00\uFF09",
+  "loginGuide.openFailWin": "\u65E0\u6CD5\u542F\u52A8 cmd/wt.exe\u3002\u8BF7\u6539\u7528\u4E0B\u9762\u7684\u590D\u5236\u547D\u4EE4\u3002",
+  "loginGuide.openFailMac": "\u65E0\u6CD5\u542F\u52A8 Terminal\uFF08open/AppleScript \u90FD\u5931\u8D25\uFF09\u3002\u8BF7\u6539\u7528\u4E0B\u9762\u7684\u590D\u5236\u547D\u4EE4\u3002",
+  "loginGuide.openFailLinux": "\u672A\u627E\u5230\u53EF\u7528\u7EC8\u7AEF\u3002\u8BF7\u6539\u7528\u4E0B\u9762\u7684\u590D\u5236\u547D\u4EE4\u3002",
   "init.reloginCopyBtn": "\u590D\u5236\u767B\u5F55\u542F\u52A8\u547D\u4EE4",
   "init.reloginCopied": "\u5DF2\u590D\u5236\uFF1A{cmd}\u3000\u8FD0\u884C\u5B83\u8FDB\u5165 CLI \u754C\u9762\uFF0C\u8F93\u5165 /login \u56DE\u8F66\uFF0C\u5B8C\u6210\u6D4F\u89C8\u5668\u6388\u6743\u540E\u70B9\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u3002",
   "init.reloginRetestBtn": "\u91CD\u65B0\u68C0\u6D4B\u767B\u5F55\u72B6\u6001",
@@ -2492,11 +2520,11 @@ var EN = {
   "error.retryAria": "Retry last send",
   "error.hintPath": "Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.",
   "error.hintNode": "Confirm Node.js is installed correctly, or run the environment setup prompt.",
-  "error.hintTimeout": "Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired \u2014 open codebuddy in a standalone terminal, type /login and press Enter, then retry.",
-  "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open codebuddy in a standalone terminal, type /login and press Enter, then retry.",
+  "error.hintTimeout": "Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired \u2014 open the \u201CLogin guide\u201D at the top of the chat panel, sign in, then retry.",
+  "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open the \u201CLogin guide\u201D at the top of the chat panel and follow the 3 steps (about 1 minute).",
   "error.hintBundledCli": "You are using the CLI bundled inside WorkBuddy, which usually cannot run or sign in on its own. Install the official standalone CLI: npm install -g @tencent-ai/codebuddy-code, open it in a standalone terminal, type /login, then set its full path in settings.",
   "error.hintEnvPolluted": "This process inherited WorkBuddy\u2019s config-directory environment variable ({dir}), so the CLI reads the wrong login state \u2014 the \u201Cnot signed in\u201D error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.",
-  "error.hintNoOutput": "The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open codebuddy in a standalone terminal and type /login.",
+  "error.hintNoOutput": "The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open the \u201CLogin guide\u201D at the top of the chat panel.",
   "error.hintInit": "BuddyBridge needs a usable CodeBuddy CLI configured (paste the setup prompt into WorkBuddy; it installs and signs in for you).",
   // 档 1 无感初始化 · 引导条 (v1 init banner, standalone-CLI primary)
   "init.bannerTitle": "BuddyBridge needs a usable CodeBuddy CLI configured",
@@ -2517,7 +2545,31 @@ var EN = {
   "init.authFail": "Authorization failed: {msg}",
   // Expired login (relogin mode)
   "init.reloginTitle": "The CodeBuddy CLI login has expired",
-  "init.reloginDesc": "CodeBuddy sign-ins expire after long periods of disuse. Run the command below in a standalone terminal (PowerShell / Terminal) to open the CLI, then type /login and press Enter, finish signing in via the browser, and click \u201CRe-check\u201D. (/login is a slash command inside the CLI \u2014 passing it as a command-line argument is treated as a normal prompt. WorkBuddy credits do not replace a CodeBuddy CLI sign-in.)",
+  "init.reloginDesc": "The login has expired. Click \u201COpen login guide\u201D and follow the 3 steps (about 1 minute): open the login window \u2192 paste /login and press Enter \u2192 sign in via the browser and the plugin detects it automatically. You can also copy the launch command and type /login yourself in a standalone terminal.",
+  "init.reloginGuideBtn": "Open login guide",
+  "loginGuide.title": "Sign in to CodeBuddy CLI again",
+  "loginGuide.intro": "Your CodeBuddy login has expired. Follow the 3 steps below; it takes about a minute.",
+  "loginGuide.envWarn": "Detected {keys}: they override interactive login, so signing in may appear to work but not take effect. Remove them from the terminal environment or the CLI config, then sign in again.",
+  "loginGuide.step1Title": "\u2460 Open the login window",
+  "loginGuide.openBtn": "Open login window",
+  "loginGuide.openOk": "The login window is open and /login has been copied. Paste it in the window and press Enter.",
+  "loginGuide.openFail": "Could not open a window automatically: {msg}. Copy the launch command below and run it in a command-line window yourself.",
+  "loginGuide.noLaunch": "No complete launch command could be built (the full CLI or Node path was not resolved). Check the CodeBuddy path / Node path in settings.",
+  "loginGuide.commandLabel": "Launch command (fallback, copyable)",
+  "loginGuide.copyCommandBtn": "Copy launch command",
+  "loginGuide.commandCopied": "Launch command copied.",
+  "loginGuide.step2Title": "\u2461 Type /login in the window",
+  "loginGuide.step2Detail": "Paste /login in the command-line window and press Enter. If the CLI asks \u201CDo you trust the files in this folder?\u201D, just press Enter (trust the current folder). A browser page opens for authorization \u2014 finish it within 5 minutes and keep the window open.",
+  "loginGuide.copyLoginBtn": "Copy /login",
+  "loginGuide.loginCopied": "/login copied. Paste it into the CLI window and press Enter.",
+  "loginGuide.step3Title": "\u2462 After finishing browser authorization, click here",
+  "loginGuide.detectBtn": "Check login",
+  "loginGuide.detected": "Login detected \u2014 CodeBuddy CLI is ready again.",
+  "loginGuide.notDetected": "No successful login detected yet. Check that you pasted /login and pressed Enter, finished the browser authorization, and kept the window open.",
+  "loginGuide.waiting": "Waiting for browser authorization\u2026 (keep the window open)",
+  "loginGuide.openFailWin": "Could not start cmd/wt.exe. Use the copy command below instead.",
+  "loginGuide.openFailMac": "Could not start Terminal (both open and AppleScript failed). Use the copy command below instead.",
+  "loginGuide.openFailLinux": "No usable terminal found. Use the copy command below instead.",
   "init.reloginCopyBtn": "Copy login launch command",
   "init.reloginCopied": "Copied: {cmd} \u2014 run it to open the CLI, type /login, finish the browser sign-in, then click \u201CRe-check\u201D.",
   "init.reloginRetestBtn": "Re-check login",
@@ -3284,16 +3336,244 @@ async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) 
   return false;
 }
 async function applyVaultAuth(vaultPath, homeDir = (0, import_os3.homedir)()) {
-  const path2 = cliSettingsPath(homeDir);
+  const path4 = cliSettingsPath(homeDir);
   const settings = await readCliSettings(homeDir);
   const existed = isRecord3(settings);
   const patched = buildAuthorizedSettings(settings, vaultPath);
   if (patched === null) {
-    return { status: "already", path: path2 };
+    return { status: "already", path: path4 };
   }
   await (0, import_promises3.mkdir)((0, import_path3.join)(homeDir, ".codebuddy"), { recursive: true });
-  await (0, import_promises3.writeFile)(path2, JSON.stringify(patched, null, 2) + "\n", "utf-8");
-  return { status: existed ? "added" : "created", path: path2 };
+  await (0, import_promises3.writeFile)(path4, JSON.stringify(patched, null, 2) + "\n", "utf-8");
+  return { status: existed ? "added" : "created", path: path4 };
+}
+
+// src/views/login-guide.ts
+var import_obsidian = require("obsidian");
+var LoginGuideModal = class extends import_obsidian.Modal {
+  constructor(app, options) {
+    super(app);
+    this.pollTimer = null;
+    this.statusEl = null;
+    this.launchBtn = null;
+    this.launched = false;
+    this.options = options;
+  }
+  onOpen() {
+    const { contentEl, titleEl } = this;
+    titleEl.setText(t("loginGuide.title"));
+    contentEl.addClass("buddybridge-login-guide");
+    contentEl.createEl("p", { text: t("loginGuide.intro") });
+    if (this.options.authEnvOverrides.length > 0) {
+      const warn = contentEl.createDiv({ cls: "buddybridge-login-guide-warn" });
+      warn.setText(tF("loginGuide.envWarn", { keys: this.options.authEnvOverrides.join("\u3001") }));
+    }
+    const s1 = contentEl.createDiv({ cls: "buddybridge-login-guide-step" });
+    s1.createDiv({ cls: "buddybridge-login-guide-step-title", text: t("loginGuide.step1Title") });
+    this.launchBtn = s1.createEl("button", { text: t("loginGuide.openBtn"), cls: "mod-cta" });
+    this.launchBtn.onclick = () => {
+      void this.handleLaunch();
+    };
+    const cmdLabel = contentEl.createDiv({ cls: "buddybridge-login-guide-label", text: t("loginGuide.commandLabel") });
+    cmdLabel.addClass("buddybridge-login-guide-muted");
+    contentEl.createEl("code", {
+      cls: "buddybridge-login-guide-command",
+      text: this.options.commandDisplay
+    });
+    const copyCmdBtn = contentEl.createEl("button", { text: t("loginGuide.copyCommandBtn") });
+    copyCmdBtn.onclick = () => {
+      void this.handleCopy(this.options.commandDisplay, t("loginGuide.commandCopied"));
+    };
+    const s2 = contentEl.createDiv({ cls: "buddybridge-login-guide-step" });
+    s2.createDiv({ cls: "buddybridge-login-guide-step-title", text: t("loginGuide.step2Title") });
+    s2.createEl("p", { cls: "buddybridge-login-guide-muted", text: t("loginGuide.step2Detail") });
+    const copyLoginBtn = s2.createEl("button", { text: t("loginGuide.copyLoginBtn"), cls: "mod-cta" });
+    copyLoginBtn.onclick = () => {
+      void this.handleCopy("/login", t("loginGuide.loginCopied"));
+    };
+    const s3 = contentEl.createDiv({ cls: "buddybridge-login-guide-step" });
+    s3.createDiv({ cls: "buddybridge-login-guide-step-title", text: t("loginGuide.step3Title") });
+    const detectBtn = s3.createEl("button", { text: t("loginGuide.detectBtn"), cls: "mod-cta" });
+    detectBtn.onclick = () => {
+      void this.handleDetect();
+    };
+    this.statusEl = s3.createDiv({ cls: "buddybridge-login-guide-status" });
+    this.pollTimer = window.setInterval(() => {
+      void this.pollDetect();
+    }, 5e3);
+  }
+  onClose() {
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.contentEl.empty();
+  }
+  async handleLaunch() {
+    var _a, _b;
+    if (this.launchBtn)
+      this.launchBtn.disabled = true;
+    try {
+      const res = await this.options.onLaunch();
+      if (res.ok) {
+        this.launched = true;
+        await this.options.onCopy("/login");
+        new import_obsidian.Notice(t("loginGuide.openOk"));
+        this.setStatus(t("loginGuide.waiting"));
+      } else {
+        new import_obsidian.Notice(tF("loginGuide.openFail", { msg: (_a = res.message) != null ? _a : "" }));
+        await this.options.onCopy(this.options.commandDisplay);
+        this.setStatus(tF("loginGuide.openFail", { msg: (_b = res.message) != null ? _b : "" }));
+      }
+    } catch (e) {
+      new import_obsidian.Notice(tF("loginGuide.openFail", { msg: String(e) }));
+    } finally {
+      if (this.launchBtn)
+        this.launchBtn.disabled = false;
+    }
+  }
+  async handleCopy(text, okMessage) {
+    try {
+      await this.options.onCopy(text);
+      new import_obsidian.Notice(okMessage);
+    } catch (e) {
+      console.error("[BB] \u590D\u5236\u5931\u8D25:", e);
+      new import_obsidian.Notice(t("init.copyFail"));
+    }
+  }
+  async handleDetect() {
+    try {
+      const ok = await this.options.onDetect();
+      if (ok) {
+        this.succeed();
+      } else {
+        this.setStatus(t("loginGuide.notDetected"));
+        new import_obsidian.Notice(t("loginGuide.notDetected"));
+      }
+    } catch (e) {
+      this.setStatus(String(e));
+    }
+  }
+  async pollDetect() {
+    try {
+      if (await this.options.onDetect()) {
+        this.succeed();
+      }
+    } catch (e) {
+    }
+  }
+  succeed() {
+    new import_obsidian.Notice(t("loginGuide.detected"));
+    this.close();
+  }
+  setStatus(text) {
+    if (this.statusEl)
+      this.statusEl.setText(text);
+  }
+};
+
+// src/login-assist.ts
+var path2 = __toESM(require("path"));
+var LOGIN_ENV_KEYS = [
+  "CODEBUDDY_API_KEY",
+  "CODEBUDDY_AUTH_TOKEN",
+  "CODEBUDDY_CONFIG_DIR",
+  "WORKBUDDY_CONFIG_DIR"
+];
+var AUTH_OVERRIDE_KEYS = ["CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"];
+function quoteWindowsPath(p) {
+  return `"${p}"`;
+}
+function quotePosixPath(p) {
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+function formatArgv(argv, platform) {
+  const quote = platform === "win32" ? quoteWindowsPath : quotePosixPath;
+  return argv.map(quote).join(" ");
+}
+function buildCliLaunchCommand(scriptPath, nodePath, platform = process.platform) {
+  const cli = scriptPath.trim();
+  if (!cli || isBareFallback(cli))
+    return null;
+  if (isWindowsWrapper(cli)) {
+    const argv2 = [cli];
+    return { argv: argv2, display: formatArgv(argv2, platform), viaNode: false };
+  }
+  const node = ((nodePath == null ? void 0 : nodePath.trim()) || findNodeExecutable() || "").trim();
+  if (!node || node === "node" || isBareFallback(node)) {
+    return null;
+  }
+  const argv = [node, cli];
+  return { argv, display: formatArgv(argv, platform), viaNode: true };
+}
+function buildWindowsInvocation(launch, hasWindowsTerminal) {
+  if (hasWindowsTerminal) {
+    const args2 = ["cmd.exe", "/k", ...launch.argv];
+    return {
+      file: "wt.exe",
+      args: args2,
+      display: ["wt.exe", "cmd.exe", "/k", launch.display].join(" ")
+    };
+  }
+  const args = ["/c", "start", "", "cmd.exe", "/k", ...launch.argv];
+  return {
+    file: "cmd.exe",
+    args,
+    // start 的标题参数是空串，join 会丢成双空格；显式写成 ""
+    display: `cmd.exe /c start "" cmd.exe /k ${launch.display}`
+  };
+}
+function detectWindowsTerminal(env, exists) {
+  const localAppData = env.LOCALAPPDATA;
+  if (!localAppData)
+    return false;
+  return exists(path2.win32.join(localAppData, "Microsoft", "WindowsApps", "wt.exe"));
+}
+function buildPosixCommand(argv) {
+  return argv.map(quotePosixPath).join(" ");
+}
+function buildCommandFileContent(argv) {
+  return `#!/bin/sh
+# BuddyBridge CodeBuddy CLI login
+${buildPosixCommand(argv)}
+`;
+}
+function buildAppleScript(argv) {
+  const command = buildPosixCommand(argv).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `tell application "Terminal"
+  do script "${command}"
+  activate
+end tell`;
+}
+function findLoginEnvOverrides(env, cliSettings) {
+  const found = [];
+  for (const key of AUTH_OVERRIDE_KEYS) {
+    if (env[key])
+      found.push(key);
+  }
+  const settingsEnv = isObject(cliSettings) && isObject(cliSettings.env) ? cliSettings.env : null;
+  if (settingsEnv) {
+    for (const key of AUTH_OVERRIDE_KEYS) {
+      const value = settingsEnv[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        found.push(`${key}\uFF08settings.json\uFF09`);
+      }
+    }
+  }
+  return found;
+}
+function stripLoginEnv(env) {
+  const copy = { ...env };
+  for (const key of LOGIN_ENV_KEYS) {
+    delete copy[key];
+  }
+  return copy;
+}
+function isBundledCli(scriptPath) {
+  return classifyCliPath(scriptPath) === "bundled";
+}
+function fallbackLaunchDisplay(scriptPath) {
+  return scriptPath ? scriptPath : "codebuddy";
 }
 
 // src/views/chat.ts
@@ -3314,7 +3594,7 @@ var COMMANDS = {
 var ATTACH_MAX_READ_BYTES = 512 * 1024;
 var ATTACH_MAX_FILE_CHARS = 4e3;
 var MAX_CMD_PROMPT_CHARS = 7500;
-var BuddyBridgeChatView = class extends import_obsidian.ItemView {
+var BuddyBridgeChatView = class extends import_obsidian2.ItemView {
   constructor(leaf, api, loadDataCallback) {
     super(leaf);
     /** 最近一轮的 token 用量（P2.5 上下文用量显示）；由流式 assistant 信封的 message.usage 实时更新。 */
@@ -3325,6 +3605,8 @@ var BuddyBridgeChatView = class extends import_obsidian.ItemView {
     this.initBannerMode = "setup";
     /** relogin 横幅首次显示的本地时间：只找这之后写入的 `userId changed` 登录日志。 */
     this.loginBannerShownAt = null;
+    /** 登录向导首次打开的本地时间：用于日志检测起点（不早于横幅时间）。 */
+    this.loginGuideShownAt = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     this.initPollTimer = null;
     /** 各会话当前流式中的 assistant 消息 id（convId → msgId）；多会话各自一条流，互不串窗。 */
@@ -3349,7 +3631,7 @@ var BuddyBridgeChatView = class extends import_obsidian.ItemView {
     this.api = api;
     this.loadDataCallback = loadDataCallback;
     this.manager = new ConversationManager();
-    this.markdownComponent = new import_obsidian.Component();
+    this.markdownComponent = new import_obsidian2.Component();
     this.markdownComponent.load();
   }
   /**
@@ -3414,7 +3696,7 @@ var BuddyBridgeChatView = class extends import_obsidian.ItemView {
     if (final.length > MAX_CMD_PROMPT_CHARS) {
       final = `${tF("attach.truncated")}
 ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
-      new import_obsidian.Notice(t("attach.truncatedNotice"));
+      new import_obsidian2.Notice(t("attach.truncatedNotice"));
     }
     return final;
   }
@@ -3434,7 +3716,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     var _a, _b, _c, _d, _e, _f, _g, _h;
     this.api.cancel();
     this.api.onPermissionCancelled = (toolName) => {
-      new import_obsidian.Notice(tF("notice.permissionDenied", { name: toolName }));
+      new import_obsidian2.Notice(tF("notice.permissionDenied", { name: toolName }));
     };
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CHAT);
     for (const leaf of leaves) {
@@ -3462,7 +3744,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       cls: "buddybridge-new-chat-btn",
       attr: { title: t("conv.new"), "aria-label": t("conv.new") }
     });
-    (0, import_obsidian.setIcon)(newBtn, "plus");
+    (0, import_obsidian2.setIcon)(newBtn, "plus");
     newBtn.onclick = () => this.createNewChat();
     this.attachBar = container.createDiv({ cls: "buddybridge-attach-bar buddybridge-hidden" });
     this.modelCatalog = null;
@@ -3487,6 +3769,15 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       cls: "buddybridge-init-banner-command buddybridge-hidden"
     });
     const initActions = this.initBanner.createDiv({ cls: "buddybridge-init-banner-actions" });
+    this.initLoginGuideBtn = initActions.createEl("button", {
+      text: t("init.reloginGuideBtn"),
+      cls: "mod-cta buddybridge-init-login-guide-btn buddybridge-hidden"
+    });
+    this.initLoginGuideBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.openLoginGuide();
+    };
     this.initSetupBtn = initActions.createEl("button", {
       text: t("init.copyBtn"),
       cls: "mod-cta buddybridge-init-copy-btn"
@@ -3615,7 +3906,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   atConversationLimit() {
     const max = this.manager.getMaxConversations();
     if (this.manager.atMaxConversations()) {
-      new import_obsidian.Notice(tF("notice.convFull", { max }));
+      new import_obsidian2.Notice(tF("notice.convFull", { max }));
       return true;
     }
     return false;
@@ -3668,7 +3959,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         cls: "buddybridge-tab-close",
         attr: { title: t("tab.close"), "aria-label": t("tab.close"), role: "button", tabindex: "0" }
       });
-      (0, import_obsidian.setIcon)(closeBtn, "x");
+      (0, import_obsidian2.setIcon)(closeBtn, "x");
       closeBtn.onclick = (e) => this.deleteChat(conv.id, e);
       closeBtn.onkeydown = (e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -3690,7 +3981,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     if (!conv) {
       const empty = this.messageContainer.createDiv({ cls: "buddybridge-empty-chat" });
       const icon = empty.createDiv({ cls: "buddybridge-empty-chat-icon" });
-      (0, import_obsidian.setIcon)(icon, "message-square");
+      (0, import_obsidian2.setIcon)(icon, "message-square");
       empty.createDiv({ cls: "buddybridge-empty-chat-title", text: t("empty.title") });
       empty.createDiv({ cls: "buddybridge-empty-chat-subtitle", text: t("empty.subtitle") });
       const tips = empty.createDiv({ cls: "buddybridge-empty-chat-tips" });
@@ -3719,7 +4010,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       cls: "buddybridge-fork-btn",
       attr: { title: t("tab.branch"), "aria-label": t("tab.branch"), role: "button", tabindex: "0" }
     });
-    (0, import_obsidian.setIcon)(forkBtn, "git-branch");
+    (0, import_obsidian2.setIcon)(forkBtn, "git-branch");
     forkBtn.onclick = (e) => {
       e.stopPropagation();
       this.forkFrom(msg);
@@ -3770,7 +4061,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       block = bubble.createDiv({ cls: "buddybridge-thinking-block" });
       const header = block.createDiv({ cls: "buddybridge-thinking-header" });
       const icon = header.createSpan({ cls: "buddybridge-thinking-header-icon" });
-      (0, import_obsidian.setIcon)(icon, "sparkles");
+      (0, import_obsidian2.setIcon)(icon, "sparkles");
       header.createSpan({ cls: "buddybridge-thinking-header-text", text: label });
       const chevron = header.createSpan({ cls: "buddybridge-thinking-header-chevron", text: "\u25BE" });
       const bodyDiv = block.createDiv({ cls: "buddybridge-thinking-body buddybridge-hidden" });
@@ -3797,7 +4088,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       toolsBlock = bubble.createDiv({ cls: "buddybridge-tools-block" });
       const hdr = toolsBlock.createDiv({ cls: "buddybridge-tools-header" });
       const icon = hdr.createSpan({ cls: "buddybridge-tools-header-icon" });
-      (0, import_obsidian.setIcon)(icon, "wrench");
+      (0, import_obsidian2.setIcon)(icon, "wrench");
       hdr.createSpan({ cls: "buddybridge-tools-header-text", text: t("tool.title") });
       const chevron = hdr.createSpan({ cls: "buddybridge-tools-header-chevron", text: "\u25BE" });
       hdr.addEventListener("click", () => {
@@ -3827,7 +4118,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
     const row = list.createDiv({ cls: "buddybridge-tool-call" });
     const icon = row.createSpan({ cls: "buddybridge-tool-call-icon" });
-    (0, import_obsidian.setIcon)(icon, iconName);
+    (0, import_obsidian2.setIcon)(icon, iconName);
     row.createSpan({
       cls: "buddybridge-tool-call-text",
       text: `${toolName} ${toolDetail}`.trim()
@@ -3861,7 +4152,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   renderErrorCard(bubble, content, onRetry) {
     const card = bubble.createDiv({ cls: "buddybridge-error-card" });
     const icon = card.createDiv({ cls: "buddybridge-error-card-icon" });
-    (0, import_obsidian.setIcon)(icon, "alert-triangle");
+    (0, import_obsidian2.setIcon)(icon, "alert-triangle");
     const errorMsg = content.replace(/^错误:\s*/, "").replace(/^Error:\s*/, "");
     card.createDiv({ cls: "buddybridge-error-card-title", text: t("error.title") });
     card.createDiv({ cls: "buddybridge-error-card-body", text: errorMsg });
@@ -3962,6 +4253,12 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       else
         this.initReloginBtn.addClass("buddybridge-hidden");
     }
+    if (this.initLoginGuideBtn) {
+      if (relogin)
+        this.initLoginGuideBtn.removeClass("buddybridge-hidden");
+      else
+        this.initLoginGuideBtn.addClass("buddybridge-hidden");
+    }
   }
   /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
   hideInitBanner() {
@@ -3995,14 +4292,14 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
           this.stopInitPolling();
           this.api.disposeAcp();
           this.hideInitBanner();
-          new import_obsidian.Notice(t("init.reloginDetected"));
+          new import_obsidian2.Notice(t("init.reloginDetected"));
         }
         return;
       }
       if (await this.isInitReady()) {
         this.stopInitPolling();
         this.hideInitBanner();
-        new import_obsidian.Notice(t("init.autoReady"));
+        new import_obsidian2.Notice(t("init.autoReady"));
       }
     }, 5e3);
   }
@@ -4033,10 +4330,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   async copyInitPrompt() {
     try {
       await this.copyToClipboard(getBuiltinInitPrompt());
-      new import_obsidian.Notice(t("init.copied"));
+      new import_obsidian2.Notice(t("init.copied"));
     } catch (e) {
       console.error("[BB] \u590D\u5236\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u5931\u8D25:", e);
-      new import_obsidian.Notice(t("init.copyFail"));
+      new import_obsidian2.Notice(t("init.copyFail"));
     }
   }
   /**
@@ -4047,24 +4344,162 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    */
   buildLoginCommand() {
     var _a, _b;
-    const settings = this.pluginSettings;
-    const cli = ((_a = settings == null ? void 0 : settings.codebuddyPath) == null ? void 0 : _a.trim()) || "";
-    if (!cli)
-      return "codebuddy";
-    if (/\.(cmd|exe|bat)$/i.test(cli))
-      return `"${cli}"`;
-    const node = ((_b = settings == null ? void 0 : settings.nodePath) == null ? void 0 : _b.trim()) || "node";
-    return `"${node}" "${cli}"`;
+    const cli = this.api.getCodebuddyPath();
+    const nodePath = (((_a = this.pluginSettings) == null ? void 0 : _a.nodePath) || findNodeExecutable() || "").trim();
+    const launch = buildCliLaunchCommand(cli, nodePath);
+    return (_b = launch == null ? void 0 : launch.display) != null ? _b : fallbackLaunchDisplay(cli);
   }
   async copyLoginCommand() {
     const cmd = this.buildLoginCommand();
     try {
       await this.copyToClipboard(cmd);
-      new import_obsidian.Notice(tF("init.reloginCopied", { cmd }));
+      new import_obsidian2.Notice(tF("init.reloginCopied", { cmd }));
     } catch (e) {
       console.error("[BB] \u590D\u5236\u767B\u5F55\u547D\u4EE4\u5931\u8D25:", e);
-      new import_obsidian.Notice(t("init.copyFail"));
+      new import_obsidian2.Notice(t("init.copyFail"));
     }
+  }
+  currentEnv() {
+    var _a, _b;
+    try {
+      return (_b = (_a = globalThis.process) == null ? void 0 : _a.env) != null ? _b : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  /**
+   * 打开登录向导（普通用户入口）：
+   * - 内置 lite CLI 不显示向导（没有可用登录入口），走「安装官方 CLI」引导；
+   * - 有 CODEBUDDY_API_KEY/AUTH_TOKEN 时在向导里警告（会覆盖交互登录）；
+   * - 检测成功时销毁旧 ACP 进程（长连接仍持旧凭据）。
+   */
+  async openLoginGuide() {
+    var _a, _b;
+    const cli = this.api.getCodebuddyPath();
+    if (isBundledCli(cli)) {
+      this.showInitBanner();
+      new import_obsidian2.Notice(t("error.hintBundledCli"));
+      return;
+    }
+    const nodePath = (((_a = this.pluginSettings) == null ? void 0 : _a.nodePath) || findNodeExecutable() || "").trim();
+    const launch = buildCliLaunchCommand(cli, nodePath);
+    let overrides = [];
+    try {
+      overrides = findLoginEnvOverrides(this.currentEnv(), await readCliSettings());
+    } catch (e) {
+    }
+    this.loginGuideShownAt = Date.now();
+    new LoginGuideModal(this.app, {
+      commandDisplay: (_b = launch == null ? void 0 : launch.display) != null ? _b : fallbackLaunchDisplay(cli),
+      authEnvOverrides: overrides,
+      onLaunch: () => this.launchLoginTerminal(launch),
+      onDetect: async () => {
+        var _a2, _b2;
+        const since = (_b2 = (_a2 = this.loginBannerShownAt) != null ? _a2 : this.loginGuideShownAt) != null ? _b2 : Date.now();
+        const ok = await hasLoginEventSince(since);
+        if (ok) {
+          this.api.disposeAcp();
+          this.hideInitBanner();
+        }
+        return ok;
+      },
+      onCopy: (text) => this.copyToClipboard(text)
+    }).open();
+  }
+  /**
+   * 用系统终端打开 CLI（第 3/4 条）：
+   * - Windows：优先 wt.exe，失败回退 cmd /c start "" cmd /k <完整 argv>；
+   * - macOS：优先临时 .command + open（不触发 TCC），AppleScript 备选；
+   * - Linux：best-effort 常见终端，全部失败则回退复制命令。
+   */
+  async launchLoginTerminal(launch) {
+    var _a, _b;
+    if (!launch) {
+      return { ok: false, message: t("loginGuide.noLaunch") };
+    }
+    const env = stripLoginEnv(this.currentEnv());
+    try {
+      if (process.platform === "win32") {
+        const hasWt = detectWindowsTerminal(this.currentEnv(), fs2.existsSync);
+        if (hasWt) {
+          const wt = buildWindowsInvocation(launch, true);
+          if (await this.spawnDetached(wt.file, wt.args, env))
+            return { ok: true };
+        }
+        const cmd = buildWindowsInvocation(launch, false);
+        if (await this.spawnDetached(cmd.file, cmd.args, env))
+          return { ok: true };
+        return { ok: false, message: t("loginGuide.openFailWin") };
+      }
+      if (process.platform === "darwin") {
+        let commandFile = "";
+        try {
+          commandFile = path3.join(os.tmpdir(), `buddybridge-login-${Date.now()}.command`);
+          fs2.writeFileSync(commandFile, buildCommandFileContent(launch.argv), { mode: 493 });
+        } catch (e) {
+          console.error("[BB] \u5199\u5165 .command \u5931\u8D25:", e);
+        }
+        if (commandFile && await this.runCommand("open", [commandFile])) {
+          (_b = (_a = setTimeout(() => {
+            try {
+              fs2.unlinkSync(commandFile);
+            } catch (e) {
+            }
+          }, 6e4)).unref) == null ? void 0 : _b.call(_a);
+          return { ok: true };
+        }
+        if (await this.runCommand("osascript", ["-e", buildAppleScript(launch.argv)])) {
+          return { ok: true };
+        }
+        return { ok: false, message: t("loginGuide.openFailMac") };
+      }
+      const command = buildPosixCommand(launch.argv);
+      const attempts = [
+        ["x-terminal-emulator", ["-e", command]],
+        ["gnome-terminal", ["--", ...launch.argv]],
+        ["konsole", ["-e", ...launch.argv]],
+        ["xterm", ["-e", ...launch.argv]]
+      ];
+      for (const [file, args] of attempts) {
+        if (await this.spawnDetached(file, args, env))
+          return { ok: true };
+      }
+      return { ok: false, message: t("loginGuide.openFailLinux") };
+    } catch (e) {
+      return { ok: false, message: getErrorMessage(e) };
+    }
+  }
+  /** spawn 一个 detached 进程；只在真正 spawn 成功时返回 true（ENOENT 等 → false）。 */
+  spawnDetached(file, args, env) {
+    return new Promise((resolve) => {
+      try {
+        const child = (0, import_child_process3.spawn)(file, args, {
+          detached: true,
+          stdio: "ignore",
+          env,
+          windowsHide: false
+        });
+        child.once("error", () => resolve(false));
+        child.once("spawn", () => {
+          child.unref();
+          resolve(true);
+        });
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  }
+  /** 运行短命令并等待退出码（macOS open/osascript 需要看真实结果，不能只看 spawn 成功）。 */
+  runCommand(file, args) {
+    return new Promise((resolve) => {
+      try {
+        const child = (0, import_child_process3.spawn)(file, args, { stdio: "ignore", windowsHide: true });
+        child.once("error", () => resolve(false));
+        child.once("close", (code) => resolve(code === 0));
+      } catch (e) {
+        resolve(false);
+      }
+    });
   }
   /** 打开 WorkBuddy：优先用 Electron shell.openPath 打开安装 exe（常见路径），找不到再 fallback 到可辨识的 URL。 */
   async openWorkbuddy() {
@@ -4098,16 +4533,16 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   async authorizeVault() {
     const vaultPath = this.app.vault.adapter.basePath;
     if (!vaultPath) {
-      new import_obsidian.Notice(t("init.authVaultMissing"));
+      new import_obsidian2.Notice(t("init.authVaultMissing"));
       return;
     }
     try {
       const res = await applyVaultAuth(vaultPath);
-      new import_obsidian.Notice(
+      new import_obsidian2.Notice(
         res.status === "already" ? t("init.authAlready") : tF("init.authDone", { path: res.path })
       );
     } catch (e) {
-      new import_obsidian.Notice(tF("init.authFail", { msg: getErrorMessage(e) }));
+      new import_obsidian2.Notice(tF("init.authFail", { msg: getErrorMessage(e) }));
       return;
     }
     await this.retestInit();
@@ -4137,21 +4572,21 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       if (await hasLoginEventSince(since)) {
         this.api.disposeAcp();
         this.hideInitBanner();
-        new import_obsidian.Notice(t("init.reloginDetected"));
+        new import_obsidian2.Notice(t("init.reloginDetected"));
       } else {
-        new import_obsidian.Notice(t("init.reloginNotFound"));
+        new import_obsidian2.Notice(t("init.reloginNotFound"));
       }
       return;
     }
     if (await this.isInitReady()) {
       this.hideInitBanner();
-      new import_obsidian.Notice(t("init.retestOk"));
+      new import_obsidian2.Notice(t("init.retestOk"));
     } else if (!hasCliLoginTraces()) {
       this.showInitBanner();
-      new import_obsidian.Notice(t("init.retestFail"));
+      new import_obsidian2.Notice(t("init.retestFail"));
     } else {
       this.showInitBanner();
-      new import_obsidian.Notice(t("init.retestAuthMissing"));
+      new import_obsidian2.Notice(t("init.retestAuthMissing"));
     }
     if (this.messageContainer)
       this.messageContainer.empty();
@@ -4182,7 +4617,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     if (!(markdownContainer instanceof HTMLElement))
       return;
     markdownContainer.empty();
-    await import_obsidian.MarkdownRenderer.render(
+    await import_obsidian2.MarkdownRenderer.render(
       this.app,
       content,
       markdownContainer,
@@ -4531,7 +4966,7 @@ ${base}` : base);
         } else if (chunk.type === "error") {
           streamingError = chunk.content;
           this.manager.updateMessage(convId, aiMsg.id, `${t("msg.errorPrefix")}${chunk.content}`, true);
-          new import_obsidian.Notice(tF("notice.requestFail", { msg: chunk.content }));
+          new import_obsidian2.Notice(tF("notice.requestFail", { msg: chunk.content }));
         }
       }
       if (streamingError) {
@@ -4553,7 +4988,7 @@ ${base}` : base);
           this.manager.updateMessageParts(convId, aiMsg.id, void 0, true);
           this.manager.setSessionId(convId, this.api.generateId());
           this.preserveRecentContext(convId);
-          new import_obsidian.Notice(t("notice.gatewayEmpty"));
+          new import_obsidian2.Notice(t("notice.gatewayEmpty"));
         } else if (parts.length === 0 && !thinkingContent && isAuthFailureText(textContent)) {
           this.manager.updateMessage(convId, aiMsg.id, `${t("msg.errorPrefix")}${textContent.trim()}`);
           this.manager.updateMessageParts(convId, aiMsg.id, void 0, true);
@@ -4568,7 +5003,7 @@ ${base}` : base);
     } catch (error) {
       const message = getErrorMessage(error);
       this.manager.updateMessage(convId, aiMsg.id, `${t("msg.errorPrefix")}${message}`);
-      new import_obsidian.Notice(tF("notice.requestFail", { msg: message }));
+      new import_obsidian2.Notice(tF("notice.requestFail", { msg: message }));
       if (isActive) {
         await this.renderMessages();
       }
@@ -4600,7 +5035,7 @@ ${base}` : base);
         cls: "buddybridge-queue-chip-del",
         attr: { title: t("queue.delete"), "aria-label": t("queue.delete"), role: "button", tabindex: "0" }
       });
-      (0, import_obsidian.setIcon)(del, "x");
+      (0, import_obsidian2.setIcon)(del, "x");
       del.onclick = (e) => {
         e.stopPropagation();
         this.removeQueueItem(item.id);
@@ -4720,25 +5155,25 @@ ${base}` : base);
     const valid = [];
     for (const p of paths) {
       const file = this.app.vault.getAbstractFileByPath(p);
-      if (file instanceof import_obsidian.TFile) {
+      if (file instanceof import_obsidian2.TFile) {
         valid.push(p);
       } else {
-        new import_obsidian.Notice(tF("attach.invalid", { path: p }));
+        new import_obsidian2.Notice(tF("attach.invalid", { path: p }));
       }
     }
     const added = this.manager.attachFiles(conv.id, valid);
     if (added > 0) {
-      new import_obsidian.Notice(tF("attach.notice", { n: added }));
+      new import_obsidian2.Notice(tF("attach.notice", { n: added }));
       this.renderAttachBar();
     }
     return added;
   }
   /** 从当前会话移除一个附加文件（P2.4）。 */
-  detachAttachedFile(path2) {
+  detachAttachedFile(path4) {
     const conv = this.manager.getActive();
     if (!conv)
       return;
-    if (this.manager.detachFile(conv.id, path2)) {
+    if (this.manager.detachFile(conv.id, path4)) {
       this.renderAttachBar();
     }
   }
@@ -4760,13 +5195,13 @@ ${base}` : base);
     for (const p of files) {
       const chip = this.attachBar.createDiv({ cls: "buddybridge-attach-chip", attr: { title: p } });
       const icon = chip.createSpan({ cls: "buddybridge-attach-chip-icon" });
-      (0, import_obsidian.setIcon)(icon, "file-text");
+      (0, import_obsidian2.setIcon)(icon, "file-text");
       chip.createSpan({ cls: "buddybridge-attach-chip-name", text: p.split("/").pop() || p });
       const close = chip.createSpan({
         cls: "buddybridge-attach-chip-remove",
         attr: { title: t("attach.remove"), "aria-label": t("attach.remove"), role: "button", tabindex: "0" }
       });
-      (0, import_obsidian.setIcon)(close, "x");
+      (0, import_obsidian2.setIcon)(close, "x");
       close.onclick = (e) => {
         e.stopPropagation();
         this.detachAttachedFile(p);
@@ -4800,7 +5235,7 @@ ${base}` : base);
         let content = await this.app.vault.adapter.read(p);
         if (content.length > ATTACH_MAX_FILE_CHARS) {
           content = content.slice(0, ATTACH_MAX_FILE_CHARS) + tF("attach.truncated");
-          new import_obsidian.Notice(t("attach.truncatedNotice"));
+          new import_obsidian2.Notice(t("attach.truncatedNotice"));
         }
         return [{ path: p, content }];
       }
@@ -4920,11 +5355,11 @@ ${base}` : base);
 };
 
 // src/settings/tab.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/settings/confirm.ts
-var import_obsidian2 = require("obsidian");
-var ConfirmModal = class extends import_obsidian2.Modal {
+var import_obsidian3 = require("obsidian");
+var ConfirmModal = class extends import_obsidian3.Modal {
   constructor(app, message, onConfirm) {
     super(app);
     this.message = message;
@@ -4949,7 +5384,7 @@ var ConfirmModal = class extends import_obsidian2.Modal {
 };
 
 // src/settings/tab.ts
-var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
+var BuddyBridgeSettingTab = class extends import_obsidian4.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     /** 官方市场清单缓存（本地注册表读取，仅一次；搜索复用）。 */
@@ -4960,9 +5395,9 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     const plugin = this.plugin;
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.connection")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.connection")).setHeading();
     let pathText;
-    new import_obsidian3.Setting(containerEl).setName(t("settings.pathName")).setDesc(t("settings.pathDesc")).addText((text) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.pathName")).setDesc(t("settings.pathDesc")).addText((text) => {
       pathText = text;
       text.setPlaceholder(t("settings.pathPlaceholder")).setValue(plugin.settings.codebuddyPath).onChange(async (value) => {
         plugin.settings.codebuddyPath = value.trim();
@@ -4974,22 +5409,22 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
       plugin.api.setCodebuddyPath("");
       pathText.setValue("");
       await plugin.saveSettings();
-      new import_obsidian3.Notice(t("settings.pathCleared"));
+      new import_obsidian4.Notice(t("settings.pathCleared"));
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.nodeName")).setDesc(t("settings.nodeDesc")).addText((text) => text.setPlaceholder(t("settings.autoDetect")).setValue(plugin.settings.nodePath).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.nodeName")).setDesc(t("settings.nodeDesc")).addText((text) => text.setPlaceholder(t("settings.autoDetect")).setValue(plugin.settings.nodePath).onChange(async (value) => {
       plugin.settings.nodePath = value;
       plugin.api.setNodePath(value);
       await plugin.saveSettings();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.timeoutName")).setDesc(t("settings.timeoutDesc")).addText((text) => text.setPlaceholder("300").setValue(String(plugin.settings.timeoutSeconds)).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.timeoutName")).setDesc(t("settings.timeoutDesc")).addText((text) => text.setPlaceholder("300").setValue(String(plugin.settings.timeoutSeconds)).onChange(async (value) => {
       const num = parseInt(value);
       if (!isNaN(num) && num > 0) {
         plugin.settings.timeoutSeconds = num;
         await plugin.saveSettings();
       }
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.transport")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.transportName")).setDesc(t("settings.transportDesc")).addDropdown((dd) => {
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.transport")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("settings.transportName")).setDesc(t("settings.transportDesc")).addDropdown((dd) => {
       dd.addOption("print", t("settings.transportPrint"));
       dd.addOption("acp", t("settings.transportAcp"));
       dd.setValue(plugin.settings.transportMode).onChange(async (value) => {
@@ -4997,7 +5432,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
         await plugin.saveSettings();
       });
     });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.permissionName")).setDesc(t("settings.permissionDesc")).addDropdown((dd) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.permissionName")).setDesc(t("settings.permissionDesc")).addDropdown((dd) => {
       dd.addOption("default", t("settings.permissionDefault"));
       dd.addOption("acceptEdits", t("settings.permissionAcceptEdits"));
       dd.addOption("dontAsk", t("settings.permissionDontAsk"));
@@ -5007,7 +5442,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
         await plugin.saveSettings();
       });
     });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.modelName")).setDesc(t("settings.modelDesc")).addDropdown((dd) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.modelName")).setDesc(t("settings.modelDesc")).addDropdown((dd) => {
       dd.addOption("auto", t("settings.modelAuto"));
       dd.setValue(plugin.settings.defaultModel || "auto").onChange(async (value) => {
         plugin.settings.defaultModel = value;
@@ -5019,45 +5454,45 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
       try {
         const models = await plugin.refreshModelCatalog();
         if (models && models.length > 0) {
-          new import_obsidian3.Notice(tF("settings.modelRefreshed", { n: models.length }));
+          new import_obsidian4.Notice(tF("settings.modelRefreshed", { n: models.length }));
           this.display();
         } else {
-          new import_obsidian3.Notice(t("settings.modelRefreshEmpty"));
+          new import_obsidian4.Notice(t("settings.modelRefreshEmpty"));
         }
       } catch (e) {
-        new import_obsidian3.Notice(tF("settings.modelRefreshFail", { msg: getErrorMessage(e) }));
+        new import_obsidian4.Notice(tF("settings.modelRefreshFail", { msg: getErrorMessage(e) }));
       } finally {
         btn.setDisabled(false);
       }
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.injection")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.injection")).setHeading();
     const noteMarker = tF("marker.currentNote", { path: t("settings.pathExample") });
     const vaultMarker = tF("marker.vault", { path: t("settings.pathExample") });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.noteLinkName")).setDesc(tF("settings.noteLinkDesc", { marker: noteMarker })).addToggle((toggle) => toggle.setValue(plugin.settings.noteLinkInjection).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.noteLinkName")).setDesc(tF("settings.noteLinkDesc", { marker: noteMarker })).addToggle((toggle) => toggle.setValue(plugin.settings.noteLinkInjection).onChange(async (value) => {
       plugin.settings.noteLinkInjection = value;
       await plugin.saveSettings();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.vaultName")).setDesc(tF("settings.vaultDesc", { marker: vaultMarker })).addToggle((toggle) => toggle.setValue(plugin.settings.vaultContextInjection).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.vaultName")).setDesc(tF("settings.vaultDesc", { marker: vaultMarker })).addToggle((toggle) => toggle.setValue(plugin.settings.vaultContextInjection).onChange(async (value) => {
       plugin.settings.vaultContextInjection = value;
       await plugin.saveSettings();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.skills")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.skillsIntro")).setDesc(t("settings.skillsIntroDesc"));
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.skills")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("settings.skillsIntro")).setDesc(t("settings.skillsIntroDesc"));
     const installedListEl = containerEl.createDiv({ cls: "buddybridge-skills-installed" });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.installedTitle")).setDesc(t("settings.installedDesc")).addButton((btn) => btn.setButtonText(t("settings.refreshBtn")).onClick(() => void this.renderInstalledSkills(installedListEl, plugin)));
+    new import_obsidian4.Setting(containerEl).setName(t("settings.installedTitle")).setDesc(t("settings.installedDesc")).addButton((btn) => btn.setButtonText(t("settings.refreshBtn")).onClick(() => void this.renderInstalledSkills(installedListEl, plugin)));
     void this.renderInstalledSkills(installedListEl, plugin);
     const marketListEl = containerEl.createDiv({ cls: "buddybridge-skills-market" });
-    const marketHeader = new import_obsidian3.Setting(containerEl).setName(t("settings.marketTitle")).setDesc(t("settings.restartHint"));
-    new import_obsidian3.Setting(containerEl).addText((text) => text.setPlaceholder(t("settings.marketSearch")).onChange((q) => void this.renderMarketList(marketListEl, q, marketHeader)));
+    const marketHeader = new import_obsidian4.Setting(containerEl).setName(t("settings.marketTitle")).setDesc(t("settings.restartHint"));
+    new import_obsidian4.Setting(containerEl).addText((text) => text.setPlaceholder(t("settings.marketSearch")).onChange((q) => void this.renderMarketList(marketListEl, q, marketHeader)));
     void this.renderMarketList(marketListEl, "", marketHeader);
-    new import_obsidian3.Setting(containerEl).setName(t("settings.llmWikiName")).setHeading();
-    new import_obsidian3.Setting(containerEl).setDesc(t("settings.llmWikiDesc")).addToggle((toggle) => toggle.setValue(plugin.settings.llmWikiEnabled).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.llmWikiName")).setHeading();
+    new import_obsidian4.Setting(containerEl).setDesc(t("settings.llmWikiDesc")).addToggle((toggle) => toggle.setValue(plugin.settings.llmWikiEnabled).onChange(async (value) => {
       plugin.settings.llmWikiEnabled = value;
       await plugin.saveSettings();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.llmWikiAuthName")).setDesc(t("settings.llmWikiAuthDesc")).addButton((btn) => btn.setButtonText(t("settings.llmWikiAuthBtn")).onClick(() => void this.authorizeLlmWiki()));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.appearance")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.colorName")).setDesc(t("settings.colorDesc")).addText((text) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.llmWikiAuthName")).setDesc(t("settings.llmWikiAuthDesc")).addButton((btn) => btn.setButtonText(t("settings.llmWikiAuthBtn")).onClick(() => void this.authorizeLlmWiki()));
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.appearance")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("settings.colorName")).setDesc(t("settings.colorDesc")).addText((text) => {
       text.inputEl.type = "color";
       text.setValue(plugin.settings.primaryColor || "#8b5cf6");
       text.onChange(async (value) => {
@@ -5065,30 +5500,30 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
         await plugin.saveSettings();
       });
     });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.fontName")).setDesc(t("settings.fontDesc")).addSlider((slider) => slider.setLimits(FONT_SIZE_MIN, FONT_SIZE_MAX, 1).setValue(plugin.settings.fontSize).setDynamicTooltip().onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.fontName")).setDesc(t("settings.fontDesc")).addSlider((slider) => slider.setLimits(FONT_SIZE_MIN, FONT_SIZE_MAX, 1).setValue(plugin.settings.fontSize).setDynamicTooltip().onChange(async (value) => {
       plugin.settings.fontSize = value;
       await plugin.saveSettings();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.usage")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.windowName")).setDesc(tF("settings.windowDesc", { default: DEFAULT_SETTINGS.contextWindowSize })).addText((text) => text.setPlaceholder(String(DEFAULT_SETTINGS.contextWindowSize)).setValue(String(plugin.settings.contextWindowSize)).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.usage")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("settings.windowName")).setDesc(tF("settings.windowDesc", { default: DEFAULT_SETTINGS.contextWindowSize })).addText((text) => text.setPlaceholder(String(DEFAULT_SETTINGS.contextWindowSize)).setValue(String(plugin.settings.contextWindowSize)).onChange(async (value) => {
       const num = parseInt(value, 10);
       if (!isNaN(num) && num >= CONTEXT_WINDOW_MIN && num <= CONTEXT_WINDOW_MAX) {
         plugin.settings.contextWindowSize = num;
         await plugin.saveSettings();
       }
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("tab.heading.manage")).setHeading();
-    new import_obsidian3.Setting(containerEl).setName(t("settings.maxConvName")).setDesc(t("settings.maxConvDesc")).addText((text) => text.setPlaceholder("20").setValue(String(plugin.settings.maxConversations)).onChange(async (value) => {
+    new import_obsidian4.Setting(containerEl).setName(t("tab.heading.manage")).setHeading();
+    new import_obsidian4.Setting(containerEl).setName(t("settings.maxConvName")).setDesc(t("settings.maxConvDesc")).addText((text) => text.setPlaceholder("20").setValue(String(plugin.settings.maxConversations)).onChange(async (value) => {
       const num = parseInt(value);
       if (!isNaN(num) && num > 0) {
         plugin.settings.maxConversations = num;
         await plugin.saveSettings();
       }
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.exportName")).setDesc(t("settings.exportDesc")).addButton((btn) => btn.setButtonText(t("settings.exportBtn")).onClick(async () => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.exportName")).setDesc(t("settings.exportDesc")).addButton((btn) => btn.setButtonText(t("settings.exportBtn")).onClick(async () => {
       await plugin.exportData();
     }));
-    new import_obsidian3.Setting(containerEl).setName(t("settings.importName")).setDesc(t("settings.importDesc")).addButton((btn) => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.importName")).setDesc(t("settings.importDesc")).addButton((btn) => {
       btn.setButtonText(t("settings.importBtn"));
       btn.buttonEl.addEventListener("click", (evt) => {
         evt.preventDefault();
@@ -5096,7 +5531,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
         void plugin.importDataFromFile();
       });
     });
-    new import_obsidian3.Setting(containerEl).setName(t("settings.resetName")).setDesc(t("settings.resetDesc")).addButton((btn) => btn.setButtonText(t("settings.resetBtn")).onClick(() => {
+    new import_obsidian4.Setting(containerEl).setName(t("settings.resetName")).setDesc(t("settings.resetDesc")).addButton((btn) => btn.setButtonText(t("settings.resetBtn")).onClick(() => {
       new ConfirmModal(
         this.app,
         t("settings.resetConfirm"),
@@ -5105,7 +5540,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
           plugin.api.setCodebuddyPath("");
           plugin.api.setNodePath("");
           await plugin.saveSettings();
-          new import_obsidian3.Notice(t("settings.resetDone"));
+          new import_obsidian4.Notice(t("settings.resetDone"));
           this.display();
         }
       ).open();
@@ -5119,7 +5554,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
     try {
       const existing = await readCliSettings();
       if (isVaultAuthorized(existing, vaultPath)) {
-        new import_obsidian3.Notice(t("settings.llmWikiAuthAlready"));
+        new import_obsidian4.Notice(t("settings.llmWikiAuthAlready"));
         return;
       }
     } catch (e) {
@@ -5130,9 +5565,9 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
       async () => {
         try {
           const res = await applyVaultAuth(vaultPath);
-          new import_obsidian3.Notice(res.status === "already" ? t("settings.llmWikiAuthAlready") : tF("settings.llmWikiAuthDone", { path: res.path }));
+          new import_obsidian4.Notice(res.status === "already" ? t("settings.llmWikiAuthAlready") : tF("settings.llmWikiAuthDone", { path: res.path }));
         } catch (e) {
-          new import_obsidian3.Notice(tF("settings.llmWikiAuthFail", { msg: getErrorMessage(e) }));
+          new import_obsidian4.Notice(tF("settings.llmWikiAuthFail", { msg: getErrorMessage(e) }));
         }
       }
     ).open();
@@ -5169,7 +5604,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
     }
     const enabled = new Set(plugin.settings.enabledSkills);
     for (const s of skills) {
-      new import_obsidian3.Setting(container).setName(s.name).setDesc(s.description || void 0).addToggle((toggle) => toggle.setValue(enabled.has(s.name)).onChange(async (value) => {
+      new import_obsidian4.Setting(container).setName(s.name).setDesc(s.description || void 0).addToggle((toggle) => toggle.setValue(enabled.has(s.name)).onChange(async (value) => {
         const list = [...plugin.settings.enabledSkills];
         const idx = list.indexOf(s.name);
         if (value && idx < 0) {
@@ -5222,8 +5657,8 @@ var BuddyBridgeSettingTab = class extends import_obsidian3.PluginSettingTab {
   copyInstallCommand(name) {
     const cmd = `codebuddy plugin install ${name}`;
     void navigator.clipboard.writeText(cmd).then(
-      () => new import_obsidian3.Notice(tF("settings.copyInstallDone", { cmd })),
-      () => new import_obsidian3.Notice(tF("settings.copyInstallFail", { cmd }))
+      () => new import_obsidian4.Notice(tF("settings.copyInstallDone", { cmd })),
+      () => new import_obsidian4.Notice(tF("settings.copyInstallFail", { cmd }))
     );
   }
 };
@@ -5318,8 +5753,8 @@ function pickJSONViaElectron() {
           return;
         }
         try {
-          const fs2 = w.require("fs");
-          const content = await fs2.promises.readFile(filePath, "utf-8");
+          const fs3 = w.require("fs");
+          const content = await fs3.promises.readFile(filePath, "utf-8");
           resolve(String(content));
         } catch (e) {
           resolve(null);
@@ -5380,7 +5815,7 @@ async function pickAndReadJSONFile() {
 }
 
 // src/main.ts
-var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
+var BuddyBridgePlugin = class extends import_obsidian5.Plugin {
   constructor() {
     super(...arguments);
     this.chatView = null;
@@ -5433,13 +5868,13 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
           if (file) {
             await this.attachToChat([file.path]);
           } else {
-            new import_obsidian4.Notice(t("attach.noActiveNote"));
+            new import_obsidian5.Notice(t("attach.noActiveNote"));
           }
         }
       });
       this.registerEvent(
         this.app.workspace.on("file-menu", (menu, file) => {
-          if (!(file instanceof import_obsidian4.TFile))
+          if (!(file instanceof import_obsidian5.TFile))
             return;
           menu.addItem((item) => {
             item.setTitle(tF("attach.menu")).setIcon("paperclip").onClick(() => void this.attachToChat([file.path]));
@@ -5452,7 +5887,7 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
       this.applyFontSize();
     } catch (e) {
       console.error("[BB] \u63D2\u4EF6\u52A0\u8F7D\u5931\u8D25:", e);
-      new import_obsidian4.Notice("BuddyBridge \u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B Console");
+      new import_obsidian5.Notice("BuddyBridge \u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B Console");
     }
   }
   onunload() {
@@ -5521,11 +5956,11 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
         await workspace.revealLeaf(leaf);
         workspace.setActiveLeaf(leaf, { focus: true });
       } else {
-        new import_obsidian4.Notice("BuddyBridge\uFF1A\u65E0\u6CD5\u521B\u5EFA\u804A\u5929\u9762\u677F");
+        new import_obsidian5.Notice("BuddyBridge\uFF1A\u65E0\u6CD5\u521B\u5EFA\u804A\u5929\u9762\u677F");
       }
     } catch (e) {
       console.error("[BB] \u6253\u5F00\u804A\u5929\u9762\u677F\u5931\u8D25:", e);
-      new import_obsidian4.Notice("BuddyBridge\uFF1A\u6253\u5F00\u9762\u677F\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B Console");
+      new import_obsidian5.Notice("BuddyBridge\uFF1A\u6253\u5F00\u9762\u677F\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B Console");
     }
   }
   /** P2.4 附加文件到当前聊天会话（右键菜单 / 命令共用）：面板未打开时先激活。 */
@@ -5534,7 +5969,7 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
       await this.activateView();
     }
     if (!this.chatView) {
-      new import_obsidian4.Notice("BuddyBridge\uFF1A\u8BF7\u5148\u6253\u5F00\u804A\u5929\u9762\u677F");
+      new import_obsidian5.Notice("BuddyBridge\uFF1A\u8BF7\u5148\u6253\u5F00\u804A\u5929\u9762\u677F");
       return;
     }
     this.chatView.attachFiles(paths);
@@ -5570,10 +6005,10 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
       const json = serializeExport(payload);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       downloadJSONFile(`buddybridge-backup-${stamp}.json`, json);
-      new import_obsidian4.Notice("\u5DF2\u5BFC\u51FA\u8BBE\u7F6E\u4E0E\u804A\u5929\u8BB0\u5F55");
+      new import_obsidian5.Notice("\u5DF2\u5BFC\u51FA\u8BBE\u7F6E\u4E0E\u804A\u5929\u8BB0\u5F55");
     } catch (e) {
       console.error("[BB] \u5BFC\u51FA\u5931\u8D25:", e);
-      new import_obsidian4.Notice(`\u5BFC\u51FA\u5931\u8D25\uFF1A${getErrorMessage(e)}`);
+      new import_obsidian5.Notice(`\u5BFC\u51FA\u5931\u8D25\uFF1A${getErrorMessage(e)}`);
     }
   }
   /** 弹出文件选择框 → 解析校验 → 二次确认后导入。 */
@@ -5584,7 +6019,7 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
         return;
       const payload = parseExport(json);
       if (!payload) {
-        new import_obsidian4.Notice("\u5BFC\u5165\u5931\u8D25\uFF1A\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E\uFF0C\u6216\u5BFC\u51FA\u7248\u672C\u4E0E\u672C\u63D2\u4EF6\u4E0D\u517C\u5BB9");
+        new import_obsidian5.Notice("\u5BFC\u5165\u5931\u8D25\uFF1A\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E\uFF0C\u6216\u5BFC\u51FA\u7248\u672C\u4E0E\u672C\u63D2\u4EF6\u4E0D\u517C\u5BB9");
         return;
       }
       new ConfirmModal(
@@ -5592,12 +6027,12 @@ var BuddyBridgePlugin = class extends import_obsidian4.Plugin {
         `\u5BFC\u5165\u5C06\u8986\u76D6\u5F53\u524D\u8BBE\u7F6E\u4E0E ${payload.conversations.length} \u6761\u804A\u5929\u8BB0\u5F55\uFF0C\u662F\u5426\u7EE7\u7EED\uFF1F`,
         async () => {
           await this.importData(payload);
-          new import_obsidian4.Notice("\u5BFC\u5165\u6210\u529F");
+          new import_obsidian5.Notice("\u5BFC\u5165\u6210\u529F");
         }
       ).open();
     } catch (e) {
       console.error("[BB] \u5BFC\u5165\u5931\u8D25:", e);
-      new import_obsidian4.Notice(`\u5BFC\u5165\u5931\u8D25\uFF1A${getErrorMessage(e)}`);
+      new import_obsidian5.Notice(`\u5BFC\u5165\u5931\u8D25\uFF1A${getErrorMessage(e)}`);
     }
   }
   /** 应用已校验的导出数据：覆盖设置与聊天记录，并刷新 API 与聊天视图。 */

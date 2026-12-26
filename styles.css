@@ -1106,3 +1106,55 @@
         transition: none;
     }
 }
+
+/* ==================== 登录向导（P2 v2） ==================== */
+.buddybridge-login-guide {
+    font-size: var(--buddybridge-font-size, 14px);
+}
+
+.buddybridge-login-guide-step {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--buddybridge-radius-md, 8px);
+    background: var(--background-secondary);
+}
+
+.buddybridge-login-guide-step-title {
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.buddybridge-login-guide-command {
+    display: block;
+    margin: 6px 0 8px;
+    padding: 6px 8px;
+    border-radius: var(--buddybridge-radius-sm, 6px);
+    border: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+    font-family: var(--font-monospace);
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+
+.buddybridge-login-guide-muted {
+    color: var(--text-muted);
+}
+
+.buddybridge-login-guide-warn {
+    margin: 8px 0;
+    padding: 8px 10px;
+    border-radius: var(--buddybridge-radius-sm, 6px);
+    background: var(--background-modifier-error);
+    color: var(--text-error);
+    line-height: 1.4;
+}
+
+.buddybridge-login-guide-status {
+    margin-top: 8px;
+    color: var(--text-muted);
+    min-height: 1.2em;
+}
