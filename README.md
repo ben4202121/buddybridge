@@ -47,7 +47,9 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 - Vault-aware context injection (current note path is injected automatically)
 - Current-note awareness: the active note's path is attached to each message
 - Conversation persistence across Obsidian restarts
-- Automatic CodeBuddy / Node.js path discovery on Windows and macOS
+- **Live model catalog**: model list and credits come from the CLI handshake (refresh button in settings), with free-tier tags based on actual credits
+- **Guided re-login**: when the CLI login expires, a 3-step wizard opens the login window, copies `/login`, explains the folder-trust prompt, and detects success from the CLI log
+- Automatic CodeBuddy / Node.js path discovery on Windows and macOS (official standalone CLI first; the WorkBuddy-bundled lite CLI is only a last resort)
 - Configurable CLI path in settings
 
 ## Troubleshooting
@@ -55,7 +57,7 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 | Symptom | Cause | Solution |
 |---|---|---|
 | `Cannot find codebuddy CLI` | Auto-detection failed | Fill the **CodeBuddy path** in plugin settings with the full `codebuddy.cmd` path (not its folder), or use WorkBuddy to install the standalone CLI |
-| `Authentication required… /login` | The CLI isn't signed in (common with the bundled CLI, whose creds are tied to the desktop app) | Use the standalone CLI: let WorkBuddy install `@tencent-ai/codebuddy-code`, or run `npm install -g @tencent-ai/codebuddy-code`, then launch `codebuddy` and type `/login` once |
+| `Authentication required… /login` | The CLI isn't signed in (common with the bundled CLI, whose creds are tied to the desktop app) | Use the standalone CLI and click **Open login guide** in the chat banner (or launch `codebuddy` and type `/login` once). The guide opens a terminal with the resolved CLI path, copies `/login`, and detects success automatically |
 | `Cannot find Node.js` | Node.js is not configured | Run the first-time environment setup prompt (Chinese section below) |
 | Stuck on "Thinking..." | Streaming ended without text chunks | Fixed in v1.0.11 |
 
@@ -112,7 +114,9 @@ BuddyBridge 需要一个可独立登录的 CodeBuddy CLI。若插件检测到 CL
 - Assistant 消息 Markdown 渲染（代码块、表格、列表、引用）
 - 当前笔记感知：发送消息时自动注入当前打开笔记的路径
 - 会话管理，重启后恢复对话历史
-- CodeBuddy CLI 和 Node.js 路径自动发现
+- **实时模型目录**：模型列表和 credits 来自 CLI 握手（设置页可手动刷新），「免费」标记按真实 credits 计算
+- **登录向导**：CLI 登录过期时，3 步向导会打开登录窗口、复制 `/login`、说明信任文件夹提示，并从 CLI 日志自动检测登录成功
+- CodeBuddy CLI 和 Node.js 路径自动发现（官方独立 CLI 优先，WorkBuddy 内置 lite CLI 仅最后兜底）
 - 设置中可配置 CLI 路径
 
 ## 自动发现
@@ -127,14 +131,14 @@ BuddyBridge 需要一个可独立登录的 CodeBuddy CLI。若插件检测到 CL
 | WorkBuddy 自带 Node | `~/.workbuddy/binaries/node/versions/*/` |
 | 多盘符 Node | `C:\Program Files\nodejs`、D 盘、E 盘 |
 
-> 注意：自动检测可能选中 **WorkBuddy 内置 CLI**，也可能选中 npm 全局的 `codebuddy`。前者凭据绑定桌面端、在 Obsidian 中通常无法独立认证（会报 `Authentication required`）。遇到时，请在设置中把 CLI 路径指向 **npm 独立安装**的 `codebuddy`（由 `@tencent-ai/codebuddy-code` 提供）。
+> 注意：自动检测**优先官方独立 CLI**（npm 全局 / `~/.codebuddy-cli` 等），WorkBuddy 内置 lite CLI 仅作为最后的兜底。内置 CLI 的凭据绑定桌面端、在 Obsidian 中通常无法独立认证（会报 `Authentication required`）；遇到时请在设置里把 CLI 路径指向 **npm 独立安装**的 `codebuddy`（由 `@tencent-ai/codebuddy-code` 提供），或使用聊天面板顶部的「打开登录向导」。
 
 ## 故障排查
 
 | 现象                          | 原因                       | 解决                         |
 | --------------------------- | ------------------------ | -------------------------- |
 | `找不到 codebuddy CLI`         | 自动检测未找到（如自定义安装路径） | 在插件设置中手动填写 `codebuddy.cmd` 的**完整路径**（非目录），或用 WorkBuddy 引导安装独立 CLI |
-| `Authentication required`（提示 /login） | CLI 未登录（常见于用内置 CLI，其凭据绑定桌面端、无法在 Obsidian 独立认证） | 用独立 CLI：让 WorkBuddy 安装 `@tencent-ai/codebuddy-code`，或手动 `npm install -g @tencent-ai/codebuddy-code`，再启动 `codebuddy` 并输入 `/login` 登录 |
+| `Authentication required`（提示 /login） | CLI 未登录（常见于用内置 CLI，其凭据绑定桌面端、无法在 Obsidian 独立认证） | 用独立 CLI，并点聊天面板顶部的「**打开登录向导**」（向导会打开终端、复制 `/login`、自动检测登录成功）；也可手动启动 `codebuddy` 后输入 `/login` |
 | `找不到 Node.js 来运行 codebuddy` | Node.js 未正确配置            | 完成上方的「环境初始化」               |
 | 一直显示「思考中」              | 流式结束未清理占位元素           | 已在 v1.0.11 修复                |
 | 重启后对话丢失                 | chatView 未正确持有导致无法加载历史 | 已在 v1.0.11 修复                |
