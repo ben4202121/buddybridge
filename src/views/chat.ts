@@ -16,6 +16,7 @@ import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
 import { isSubscriptionFailureMessage, extractFirstUrl, DEFAULT_CODING_PLAN_URL } from '../chat/service-errors';
+import { isModelSwitchRecommendedMessage, isThirdPartyModelConfigMessage, isModelBusyMessage } from '../chat/model-errors';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
 import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
 import { LoginGuideModal } from './login-guide';
@@ -743,6 +744,9 @@ export class BuddyBridgeChatView extends ItemView {
         const errorMsg = content.replace(/^错误:\s*/, '').replace(/^Error:\s*/, '');
         // 订阅类错误（CodingPlan 过期等）不是登录问题：给续订入口 + 换模型指引
         const subscriptionIssue = isSubscriptionFailureMessage(errorMsg);
+        const thirdPartyConfig = isThirdPartyModelConfigMessage(errorMsg);
+        const modelSwitch = isModelSwitchRecommendedMessage(errorMsg);
+        const suggestModelSettings = subscriptionIssue || modelSwitch || thirdPartyConfig;
         card.createDiv({ cls: 'buddybridge-error-card-title', text: t('error.title') });
         card.createDiv({ cls: 'buddybridge-error-card-body', text: errorMsg });
 
@@ -751,7 +755,7 @@ export class BuddyBridgeChatView extends ItemView {
             card.createDiv({ cls: 'buddybridge-error-card-hint', text: hint });
         }
 
-        const actions = (onRetry || subscriptionIssue)
+        const actions = (onRetry || subscriptionIssue || suggestModelSettings)
             ? card.createDiv({ cls: 'buddybridge-error-card-actions' })
             : null;
         if (subscriptionIssue && actions) {
@@ -763,6 +767,17 @@ export class BuddyBridgeChatView extends ItemView {
                 e.preventDefault();
                 e.stopPropagation();
                 this.openExternalUrl(extractFirstUrl(errorMsg) ?? DEFAULT_CODING_PLAN_URL);
+            };
+        }
+        if (suggestModelSettings && actions) {
+            const settingsBtn = actions.createEl('button', {
+                text: t('error.openModelSettings'),
+                cls: subscriptionIssue ? '' : 'mod-cta',
+            });
+            settingsBtn.onclick = (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.openPluginSettings();
             };
         }
         // P0.3：错误卡提供「重试」操作，超时/致命错误不再是无头提示
@@ -800,6 +815,18 @@ export class BuddyBridgeChatView extends ItemView {
         // 模型服务订阅失效（CodingPlan 过期等）：登录向导无效，给续订/换模型指引
         if (isSubscriptionFailureMessage(errorMsg)) {
             return t('error.hintSubscription');
+        }
+        // 第三方模型配置缺失：models.json / 缺 URL / 缺 API Key
+        if (isThirdPartyModelConfigMessage(errorMsg)) {
+            return t('error.hintThirdPartyModel');
+        }
+        // 当前账号无法使用所选模型（无权限/积分不足/不存在）：引导去模型设置切换
+        if (isModelSwitchRecommendedMessage(errorMsg)) {
+            return t('error.hintModelSwitch');
+        }
+        // 限流/过载：先重试，仍失败再换模型
+        if (isModelBusyMessage(errorMsg)) {
+            return t('error.hintModelBusy');
         }
         if (errorMsg.trim() === t('msg.noResponse').trim()) {
             return t('error.hintNoOutput');
@@ -1146,6 +1173,23 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     /** 打开 WorkBuddy：优先用 Electron shell.openPath 打开安装 exe（常见路径），找不到再 fallback 到可辨识的 URL。 */
+    /** 打开插件设置页（模型切换入口）；Obsidian 内部 API 不可用时给出手动路径。 */
+    private openPluginSettings(): void {
+        try {
+            const setting = (this.app as {
+                setting?: { open?: () => void; openTabById?: (id: string) => void };
+            }).setting;
+            if (setting?.open && setting.openTabById) {
+                setting.open();
+                setting.openTabById('buddybridge');
+                return;
+            }
+        } catch (e) {
+            console.error('[BB] 打开插件设置失败:', e);
+        }
+        new Notice(t('error.openSettingsFail'));
+    }
+
     /** 用系统浏览器打开外部链接（Electron shell 优先，失败回退 window.open）。 */
     private openExternalUrl(url: string): void {
         try {

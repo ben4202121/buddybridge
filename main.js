@@ -2338,6 +2338,11 @@ var ZH = {
   "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\uFF0C\u6309 3 \u6B65\u5B8C\u6210\uFF08\u7EA6 1 \u5206\u949F\uFF09\u3002",
   "error.hintSubscription": "\u8FD9\u662F\u6A21\u578B\u670D\u52A1\u8BA2\u9605\u95EE\u9898\uFF08\u5982 Volcengine CodingPlan \u5DF2\u8FC7\u671F/\u65E0\u6548\uFF09\uFF0C\u4E0D\u662F CodeBuddy CLI \u767B\u5F55\u95EE\u9898\u3002\u70B9\u300C\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875\u300D\u7EED\u8BA2\uFF1B\u4E0D\u60F3\u7EED\u8BA2\u7684\u8BDD\uFF0C\u5230 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u9ED8\u8BA4\u6A21\u578B \u2192 \u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u6362\u4E00\u4E2A\u53EF\u7528\u7684\u5B98\u65B9\u6A21\u578B\uFF08\u5E26\u300C\u514D\u8D39\u300D\u6807\u8BB0\uFF09\u6216\u9009\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u3002",
   "error.openSubscription": "\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875",
+  "error.openModelSettings": "\u6A21\u578B\u8BBE\u7F6E",
+  "error.openSettingsFail": "\u65E0\u6CD5\u81EA\u52A8\u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\uFF0C\u8BF7\u624B\u52A8\u5230 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u4F20\u8F93 \u2192 \u9ED8\u8BA4\u6A21\u578B\uFF08\u70B9\u300C\u5237\u65B0\u6A21\u578B\u5217\u8868\u300D\u540E\u9009\u62E9\u53EF\u7528\u6A21\u578B\uFF09\u3002",
+  "error.hintModelSwitch": "\u5F53\u524D\u8D26\u53F7\u65E0\u6CD5\u4F7F\u7528\u8FD9\u4E2A\u6A21\u578B\uFF08\u6A21\u578B\u4E0D\u53EF\u7528/\u65E0\u6743\u9650/\u79EF\u5206\u4E0D\u8DB3\uFF09\u3002\u70B9\u300C\u6A21\u578B\u8BBE\u7F6E\u300D\u6253\u5F00 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u4F20\u8F93 \u2192 \u9ED8\u8BA4\u6A21\u578B \u2192 \u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u9009\u62E9\u5E26\u300C\u514D\u8D39\u300D\u6807\u8BB0\u7684\u53EF\u7528\u6A21\u578B\uFF0C\u6216\u9009\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u3002",
+  "error.hintThirdPartyModel": "\u8FD9\u662F\u7B2C\u4E09\u65B9\u6A21\u578B\u7684\u914D\u7F6E\u95EE\u9898\uFF1A\u8BF7\u5728 CLI \u7684 models.json \u91CC\u8865\u5168 url / apiKey\uFF0C\u6216\u8BA9 WorkBuddy \u5E2E\u4F60\u914D\u7F6E\uFF1B\u4E5F\u53EF\u4EE5\u70B9\u300C\u6A21\u578B\u8BBE\u7F6E\u300D\u6362\u56DE\u5B98\u65B9\u6A21\u578B\u3002",
+  "error.hintModelBusy": "\u6A21\u578B\u670D\u52A1\u7E41\u5FD9\uFF08\u9650\u6D41/\u8FC7\u8F7D\uFF09\u3002\u5148\u70B9\u300C\u91CD\u8BD5\u300D\uFF1B\u591A\u6B21\u5931\u8D25\u518D\u70B9\u300C\u6A21\u578B\u8BBE\u7F6E\u300D\u6362\u4E00\u4E2A\u6A21\u578B\u3002",
   "error.hintBundledCli": "\u5F53\u524D\u4F7F\u7528\u7684\u662F WorkBuddy \u5185\u7F6E CLI\uFF0C\u5B83\u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C\u6216\u767B\u5F55\u3002\u8BF7\u5B89\u88C5\u5B98\u65B9\u72EC\u7ACB CLI\uFF1Anpm install -g @tencent-ai/codebuddy-code\uFF0C\u5728\u72EC\u7ACB\u7EC8\u7AEF\u542F\u52A8\u5B83\u5E76\u8F93\u5165 /login \u767B\u5F55\uFF0C\u518D\u628A\u5B83\u7684\u5B8C\u6574\u8DEF\u5F84\u586B\u5230\u8BBE\u7F6E\u91CC\u3002",
   "error.hintEnvPolluted": "\u5F53\u524D\u8FDB\u7A0B\u7EE7\u627F\u4E86 WorkBuddy \u7684\u914D\u7F6E\u76EE\u5F55\u73AF\u5883\u53D8\u91CF\uFF08{dir}\uFF09\uFF0CCLI \u4F1A\u53BB\u9519\u8BEF\u76EE\u5F55\u8BFB\u53D6\u767B\u5F55\u6001\u2014\u2014\u8FD9\u91CC\u62A5\u300C\u672A\u767B\u5F55\u300D\u591A\u534A\u662F\u5047\u8B66\u62A5\u3002\u8BF7\u4ECE\u7CFB\u7EDF\u76F4\u63A5\u542F\u52A8 Obsidian\uFF08\u6216\u79FB\u9664\u8BE5\u73AF\u5883\u53D8\u91CF\uFF09\u540E\u91CD\u8BD5\uFF1B\u82E5\u767B\u5F55\u786E\u5B9E\u8FC7\u671F\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
   "error.hintNoOutput": "CLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\u3002\u53EF\u80FD\u662F\u767B\u5F55\u5DF2\u5931\u6548\u3001\u8FDB\u7A0B\u88AB\u4E2D\u65AD\u6216\u7F51\u7EDC\u95EE\u9898\uFF1A\u5148\u91CD\u8BD5\u4E00\u6B21\uFF1B\u82E5\u4ECD\u65E0\u56DE\u590D\uFF0C\u70B9\u9876\u90E8\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u91CD\u65B0\u767B\u5F55\u3002",
@@ -2555,6 +2560,11 @@ var EN = {
   "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open the \u201CLogin guide\u201D at the top of the chat panel and follow the 3 steps (about 1 minute).",
   "error.hintSubscription": "This is a model-service subscription issue (e.g. Volcengine CodingPlan expired/invalid), not a CodeBuddy CLI login issue. Click \u201COpen subscription page\u201D to renew; if you do not want to renew, go to Settings \u2192 BuddyBridge \u2192 Default model \u2192 Refresh models and pick an available official model (with the \u201CFree\u201D tag) or \u201CFollow CLI default\u201D.",
   "error.openSubscription": "Open subscription page",
+  "error.openModelSettings": "Model settings",
+  "error.openSettingsFail": "Could not open plugin settings automatically. Go to Settings \u2192 BuddyBridge \u2192 Transport \u2192 Default model (click \u201CRefresh models\u201D, then pick an available model).",
+  "error.hintModelSwitch": "This account cannot use the selected model (unavailable / no permission / insufficient credits). Click \u201CModel settings\u201D \u2192 Settings \u2192 BuddyBridge \u2192 Transport \u2192 Default model \u2192 Refresh models, then pick an available model with the \u201CFree\u201D tag, or \u201CFollow CLI default\u201D.",
+  "error.hintThirdPartyModel": "This is a third-party model configuration issue: complete url / apiKey in the CLI\u2019s models.json, or let WorkBuddy configure it; you can also click \u201CModel settings\u201D to switch back to an official model.",
+  "error.hintModelBusy": "The model service is busy (rate limited / overloaded). Click \u201CRetry\u201D first; if it keeps failing, click \u201CModel settings\u201D to switch models.",
   "error.hintBundledCli": "You are using the CLI bundled inside WorkBuddy, which usually cannot run or sign in on its own. Install the official standalone CLI: npm install -g @tencent-ai/codebuddy-code, open it in a standalone terminal, type /login, then set its full path in settings.",
   "error.hintEnvPolluted": "This process inherited WorkBuddy\u2019s config-directory environment variable ({dir}), so the CLI reads the wrong login state \u2014 the \u201Cnot signed in\u201D error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.",
   "error.hintNoOutput": "The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open the \u201CLogin guide\u201D at the top of the chat panel.",
@@ -3086,6 +3096,50 @@ function extractFirstUrl(text) {
   return m ? m[0] : null;
 }
 var DEFAULT_CODING_PLAN_URL = "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?OpenModelVisible=false&tab=CodingPlan";
+
+// src/chat/model-errors.ts
+var MODEL_SWITCH_PATTERNS = [
+  /model[^\n]{0,80}(?:not available|unavailable|not found|not supported|no access|not allowed|permission denied)/i,
+  /(?:no|without)\s+(?:permission|access)\s+to\s+(?:the\s+)?model/i,
+  /insufficient\s+(?:credits?|quota|balance)/i,
+  /(?:credits?|quota|balance)[^\n]{0,40}(?:insufficient|exhausted|not enough|empty)/i,
+  /(?:does not|do not|don't|doesn't)\s+have\s+(?:permission|access)\s+to\s+(?:use\s+)?(?:the\s+)?model/i,
+  /模型[^\n]{0,40}(?:不可用|不存在|未开通|无权限|积分不足|余额不足)/,
+  /(?:无权|未开通|不可用|积分不足|余额不足)[^\n]{0,20}模型/
+];
+var THIRD_PARTY_CONFIG_PATTERNS = [
+  /models\.json/i,
+  /前往配置/,
+  /缺少\s*(?:接口地址|API\s*Key|api key|endpoint)/i,
+  /missing\s+(?:url|endpoint|api[\s_-]?key)/i
+];
+var MODEL_BUSY_PATTERNS = [
+  /\boverloaded\b/i,
+  /\brate\s*limit(?:ed)?\b/i,
+  /\btoo\s+many\s+requests\b/i,
+  /\b429\b/,
+  /系统繁忙|模型繁忙|请求过多|限流/
+];
+function matches(patterns, text) {
+  return patterns.some((p) => p.test(text));
+}
+function isModelSwitchRecommendedMessage(text) {
+  if (!text)
+    return false;
+  return matches(MODEL_SWITCH_PATTERNS, text);
+}
+function isThirdPartyModelConfigMessage(text) {
+  if (!text)
+    return false;
+  if (!matches(THIRD_PARTY_CONFIG_PATTERNS, text))
+    return false;
+  return true;
+}
+function isModelBusyMessage(text) {
+  if (!text)
+    return false;
+  return matches(MODEL_BUSY_PATTERNS, text);
+}
 
 // src/init-prompt.ts
 var BUILTIN_INIT_PROMPT = `\u8BF7\u4E3A\u8FD9\u53F0\u7535\u8111\u7684 Obsidian BuddyBridge \u63D2\u4EF6\u5B8C\u6210\u73AF\u5883\u521D\u59CB\u5316\u3002BuddyBridge \u4F9D\u8D56\u5B98\u65B9\u72EC\u7ACB\u7684 CodeBuddy CLI\u3002\u8BF7\u6309\u4EE5\u4E0B\u6B65\u9AA4\u6267\u884C\u5E76\u5B9E\u9645\u9A8C\u8BC1\uFF0C\u4E0D\u8981\u8DF3\u8FC7\u9A8C\u8BC1\u3002
@@ -4273,13 +4327,16 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     (0, import_obsidian2.setIcon)(icon, "alert-triangle");
     const errorMsg = content.replace(/^错误:\s*/, "").replace(/^Error:\s*/, "");
     const subscriptionIssue = isSubscriptionFailureMessage(errorMsg);
+    const thirdPartyConfig = isThirdPartyModelConfigMessage(errorMsg);
+    const modelSwitch = isModelSwitchRecommendedMessage(errorMsg);
+    const suggestModelSettings = subscriptionIssue || modelSwitch || thirdPartyConfig;
     card.createDiv({ cls: "buddybridge-error-card-title", text: t("error.title") });
     card.createDiv({ cls: "buddybridge-error-card-body", text: errorMsg });
     const hint = this.getErrorHint(errorMsg);
     if (hint) {
       card.createDiv({ cls: "buddybridge-error-card-hint", text: hint });
     }
-    const actions = onRetry || subscriptionIssue ? card.createDiv({ cls: "buddybridge-error-card-actions" }) : null;
+    const actions = onRetry || subscriptionIssue || suggestModelSettings ? card.createDiv({ cls: "buddybridge-error-card-actions" }) : null;
     if (subscriptionIssue && actions) {
       const openBtn = actions.createEl("button", {
         text: t("error.openSubscription"),
@@ -4290,6 +4347,17 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         e.preventDefault();
         e.stopPropagation();
         this.openExternalUrl((_a = extractFirstUrl(errorMsg)) != null ? _a : DEFAULT_CODING_PLAN_URL);
+      };
+    }
+    if (suggestModelSettings && actions) {
+      const settingsBtn = actions.createEl("button", {
+        text: t("error.openModelSettings"),
+        cls: subscriptionIssue ? "" : "mod-cta"
+      });
+      settingsBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openPluginSettings();
       };
     }
     if (onRetry && actions) {
@@ -4318,6 +4386,15 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
     if (isSubscriptionFailureMessage(errorMsg)) {
       return t("error.hintSubscription");
+    }
+    if (isThirdPartyModelConfigMessage(errorMsg)) {
+      return t("error.hintThirdPartyModel");
+    }
+    if (isModelSwitchRecommendedMessage(errorMsg)) {
+      return t("error.hintModelSwitch");
+    }
+    if (isModelBusyMessage(errorMsg)) {
+      return t("error.hintModelBusy");
     }
     if (errorMsg.trim() === t("msg.noResponse").trim()) {
       return t("error.hintNoOutput");
@@ -4651,6 +4728,20 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     });
   }
   /** 打开 WorkBuddy：优先用 Electron shell.openPath 打开安装 exe（常见路径），找不到再 fallback 到可辨识的 URL。 */
+  /** 打开插件设置页（模型切换入口）；Obsidian 内部 API 不可用时给出手动路径。 */
+  openPluginSettings() {
+    try {
+      const setting = this.app.setting;
+      if ((setting == null ? void 0 : setting.open) && setting.openTabById) {
+        setting.open();
+        setting.openTabById("buddybridge");
+        return;
+      }
+    } catch (e) {
+      console.error("[BB] \u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\u5931\u8D25:", e);
+    }
+    new import_obsidian2.Notice(t("error.openSettingsFail"));
+  }
   /** 用系统浏览器打开外部链接（Electron shell 优先，失败回退 window.open）。 */
   openExternalUrl(url) {
     try {
@@ -4859,7 +4950,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     if (!raw)
       return;
     const re = /[\u4e00-\u9fff\u3400-\u4dbf\w./\\-]+/g;
-    const matches = [];
+    const matches2 = [];
     let m;
     while ((m = re.exec(raw)) !== null) {
       const token = m[0].replace(/[.,;:!?)\]}>'"。，；：！？）】》’"」》]+$/, "");
@@ -4867,14 +4958,14 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         continue;
       const resolved = this.resolveFilePath(token, index);
       if (resolved) {
-        matches.push({ start: m.index, end: m.index + token.length, path: resolved });
+        matches2.push({ start: m.index, end: m.index + token.length, path: resolved });
       }
     }
-    if (matches.length === 0)
+    if (matches2.length === 0)
       return;
     const frag = document.createDocumentFragment();
     let cursor = 0;
-    for (const match of matches) {
+    for (const match of matches2) {
       if (match.start > cursor) {
         frag.append(document.createTextNode(raw.slice(cursor, match.start)));
       }
