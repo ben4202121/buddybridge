@@ -15,6 +15,7 @@ import { getModelCatalog, normalizeModelCatalog, modelDisplayName, type ModelInf
 import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
+import { isSubscriptionFailureMessage, extractFirstUrl, DEFAULT_CODING_PLAN_URL } from '../chat/service-errors';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
 import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
 import { LoginGuideModal } from './login-guide';
@@ -739,6 +740,8 @@ export class BuddyBridgeChatView extends ItemView {
         setIcon(icon, 'alert-triangle');
 
         const errorMsg = content.replace(/^错误:\s*/, '').replace(/^Error:\s*/, '');
+        // 订阅类错误（CodingPlan 过期等）不是登录问题：给续订入口 + 换模型指引
+        const subscriptionIssue = isSubscriptionFailureMessage(errorMsg);
         card.createDiv({ cls: 'buddybridge-error-card-title', text: t('error.title') });
         card.createDiv({ cls: 'buddybridge-error-card-body', text: errorMsg });
 
@@ -747,9 +750,22 @@ export class BuddyBridgeChatView extends ItemView {
             card.createDiv({ cls: 'buddybridge-error-card-hint', text: hint });
         }
 
+        const actions = (onRetry || subscriptionIssue)
+            ? card.createDiv({ cls: 'buddybridge-error-card-actions' })
+            : null;
+        if (subscriptionIssue && actions) {
+            const openBtn = actions.createEl('button', {
+                text: t('error.openSubscription'),
+                cls: 'mod-cta',
+            });
+            openBtn.onclick = (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.openExternalUrl(extractFirstUrl(errorMsg) ?? DEFAULT_CODING_PLAN_URL);
+            };
+        }
         // P0.3：错误卡提供「重试」操作，超时/致命错误不再是无头提示
-        if (onRetry) {
-            const actions = card.createDiv({ cls: 'buddybridge-error-card-actions' });
+        if (onRetry && actions) {
             const retryBtn = actions.createEl('button', {
                 text: t('error.retry'),
                 cls: 'mod-cta buddybridge-error-retry-btn',
@@ -779,6 +795,10 @@ export class BuddyBridgeChatView extends ItemView {
             return pollutedDir
                 ? tF('error.hintEnvPolluted', { dir: pollutedDir })
                 : t('error.hintRelogin');
+        }
+        // 模型服务订阅失效（CodingPlan 过期等）：登录向导无效，给续订/换模型指引
+        if (isSubscriptionFailureMessage(errorMsg)) {
+            return t('error.hintSubscription');
         }
         if (errorMsg.trim() === t('msg.noResponse').trim()) {
             return t('error.hintNoOutput');
@@ -1111,6 +1131,20 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     /** 打开 WorkBuddy：优先用 Electron shell.openPath 打开安装 exe（常见路径），找不到再 fallback 到可辨识的 URL。 */
+    /** 用系统浏览器打开外部链接（Electron shell 优先，失败回退 window.open）。 */
+    private openExternalUrl(url: string): void {
+        try {
+            const w = window as unknown as { require?: (m: string) => any };
+            const electron = typeof w.require === 'function' ? w.require('electron') : null;
+            const shell = electron?.shell;
+            if (shell?.openExternal) {
+                void shell.openExternal(url);
+                return;
+            }
+        } catch { /* fallback */ }
+        window.open(url, '_blank');
+    }
+
     private async openWorkbuddy(): Promise<void> {
         try {
             const w = window as unknown as { require?: (m: string) => any };

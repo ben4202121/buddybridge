@@ -17,6 +17,7 @@ const ALL_KEYS = [
     'thinking.label', 'thinking.done', 'thinking.inline', 'tool.title',
     'error.title', 'error.retry', 'error.retryAria', 'error.hintPath', 'error.hintNode', 'error.hintTimeout',
     'error.hintRelogin', 'error.hintNoOutput',
+    'error.hintSubscription', 'error.openSubscription',
     'error.hintBundledCli', 'error.hintEnvPolluted',
     'init.reloginTitle', 'init.reloginDesc', 'init.reloginCopyBtn', 'init.reloginCopied', 'init.reloginRetestBtn', 'init.reloginDetected', 'init.reloginNotFound', 'init.reloginGuideBtn',
     'loginGuide.title', 'loginGuide.intro', 'loginGuide.envWarn', 'loginGuide.step1Title', 'loginGuide.openBtn',
