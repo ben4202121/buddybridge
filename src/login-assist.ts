@@ -139,9 +139,12 @@ export function buildWindowsLoginLauncherFile(argv: string[]): string {
     const command = argv.map((p) => quoteWindowsPath(p.replace(/%/g, '%%'))).join(' ');
     const sendKeys = [
         'start "" /b powershell -NoProfile -WindowStyle Hidden -Command ',
-        '"Start-Sleep -Seconds 3; ',
+        '"Start-Sleep -Seconds 4; ',
         '$w=New-Object -ComObject WScript.Shell; ',
         "$w.AppActivate('BuddyBridge Login'); ",
+        // 先回车确认「信任当前文件夹」（若没有该提示，空回车也不会提交内容）
+        "$w.SendKeys('{ENTER}'); ",
+        'Start-Sleep -Seconds 1; ',
         "$w.SendKeys('/login{ENTER}')",
         '"',
     ].join('');
@@ -151,7 +154,7 @@ export function buildWindowsLoginLauncherFile(argv: string[]): string {
         'title BuddyBridge Login',
         'echo.',
         'echo BuddyBridge: 正在打开 CodeBuddy 登录窗口...',
-        'echo 如果 3 秒内没有自动出现 /login，请手动输入 /login 后回车。',
+        'echo 4 秒后会自动确认信任提示并输入 /login；如果没自动登录，请手动输入 /login 后回车。',
         'echo 若询问是否信任当前文件夹，直接按回车。',
         'echo.',
         sendKeys,

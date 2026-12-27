@@ -201,7 +201,8 @@ describe('buildWindowsLoginLauncherFile（自动输入 /login）', () => {
             'C:\\工具 & (x86)^\\cli.js',
         ]);
         expect(content).toContain('title BuddyBridge Login');
-        expect(content).toContain('如果 3 秒内没有自动出现 /login');
+        expect(content).toContain('自动确认信任提示并输入 /login');
+        expect(content).toContain("SendKeys('{ENTER}')");
         expect(content).toContain("SendKeys('/login{ENTER}')");
         expect(content).toContain('"C:\\Program Files\\nodejs\\node.exe" "C:\\工具 & (x86)^\\cli.js"');
         expect(content).toContain('\r\n');
