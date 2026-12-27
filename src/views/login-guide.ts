@@ -56,15 +56,19 @@ export class LoginGuideModal extends Modal {
         this.launchBtn = s1.createEl('button', { text: t('loginGuide.openBtn'), cls: 'mod-cta' });
         this.launchBtn.onclick = () => { void this.handleLaunch(); };
 
-        // 启动命令（备用/可复制）
-        const cmdLabel = contentEl.createDiv({ cls: 'buddybridge-login-guide-label', text: t('loginGuide.commandLabel') });
-        cmdLabel.addClass('buddybridge-login-guide-muted');
-        contentEl.createEl('code', {
-            cls: 'buddybridge-login-guide-command',
-            text: this.options.commandDisplay,
-        });
-        const copyCmdBtn = contentEl.createEl('button', { text: t('loginGuide.copyCommandBtn') });
-        copyCmdBtn.onclick = () => { void this.handleCopy(this.options.commandDisplay, t('loginGuide.commandCopied')); };
+        // 启动命令（备用/可复制）；未解析出完整路径时不显示一段跑不起来的命令
+        if (this.options.commandDisplay) {
+            const cmdLabel = contentEl.createDiv({ cls: 'buddybridge-login-guide-label', text: t('loginGuide.commandLabel') });
+            cmdLabel.addClass('buddybridge-login-guide-muted');
+            contentEl.createEl('code', {
+                cls: 'buddybridge-login-guide-command',
+                text: this.options.commandDisplay,
+            });
+            const copyCmdBtn = contentEl.createEl('button', { text: t('loginGuide.copyCommandBtn') });
+            copyCmdBtn.onclick = () => { void this.handleCopy(this.options.commandDisplay, t('loginGuide.commandCopied')); };
+        } else {
+            contentEl.createEl('p', { cls: 'buddybridge-login-guide-muted', text: t('loginGuide.noLaunch') });
+        }
 
         // ② 输入 /login
         const s2 = contentEl.createDiv({ cls: 'buddybridge-login-guide-step' });
@@ -98,15 +102,22 @@ export class LoginGuideModal extends Modal {
             const res = await this.options.onLaunch();
             if (res.ok) {
                 this.launched = true;
-                // 自动把 /login 放进剪贴板：用户只需在窗口里粘贴+回车
-                await this.options.onCopy('/login');
-                new Notice(t('loginGuide.openOk'));
+                // 「复制 /login 失败」不能误报成「打不开窗口」：窗口已经开了，单独提示
+                try {
+                    await this.options.onCopy('/login');
+                    new Notice(t('loginGuide.openOk'));
+                } catch (e) {
+                    console.error('[BB] 复制 /login 失败:', e);
+                    new Notice(t('loginGuide.openOkCopyFail'));
+                }
                 this.setStatus(t('loginGuide.waiting'));
-            } else {
-                new Notice(tF('loginGuide.openFail', { msg: res.message ?? '' }));
-                await this.options.onCopy(this.options.commandDisplay);
-                this.setStatus(tF('loginGuide.openFail', { msg: res.message ?? '' }));
+                return;
             }
+            new Notice(tF('loginGuide.openFail', { msg: res.message ?? '' }));
+            if (this.options.commandDisplay) {
+                await this.options.onCopy(this.options.commandDisplay);
+            }
+            this.setStatus(tF('loginGuide.openFail', { msg: res.message ?? '' }));
         } catch (e) {
             new Notice(tF('loginGuide.openFail', { msg: String(e) }));
         } finally {

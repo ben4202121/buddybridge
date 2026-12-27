@@ -20,7 +20,7 @@ const ALL_KEYS = [
     'error.hintBundledCli', 'error.hintEnvPolluted',
     'init.reloginTitle', 'init.reloginDesc', 'init.reloginCopyBtn', 'init.reloginCopied', 'init.reloginRetestBtn', 'init.reloginDetected', 'init.reloginNotFound', 'init.reloginGuideBtn',
     'loginGuide.title', 'loginGuide.intro', 'loginGuide.envWarn', 'loginGuide.step1Title', 'loginGuide.openBtn',
-    'loginGuide.openOk', 'loginGuide.openFail', 'loginGuide.noLaunch', 'loginGuide.commandLabel',
+    'loginGuide.openOk', 'loginGuide.openOkCopyFail', 'loginGuide.openFail', 'loginGuide.noLaunch', 'loginGuide.commandLabel',
     'loginGuide.copyCommandBtn', 'loginGuide.commandCopied', 'loginGuide.step2Title', 'loginGuide.step2Detail',
     'loginGuide.copyLoginBtn', 'loginGuide.loginCopied', 'loginGuide.step3Title', 'loginGuide.detectBtn',
     'loginGuide.detected', 'loginGuide.notDetected', 'loginGuide.waiting', 'loginGuide.openFailWin',

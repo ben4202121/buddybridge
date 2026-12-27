@@ -998,7 +998,7 @@ export class BuddyBridgeChatView extends ItemView {
         new LoginGuideModal(this.app, {
             commandDisplay: launch?.display ?? fallbackLaunchDisplay(cli),
             authEnvOverrides: overrides,
-            onLaunch: () => this.launchLoginTerminal(launch),
+            onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
             onDetect: async () => {
                 const since = this.loginBannerShownAt ?? this.loginGuideShownAt ?? Date.now();
                 const ok = await hasLoginEventSince(since);
@@ -1019,14 +1019,16 @@ export class BuddyBridgeChatView extends ItemView {
      * - macOS：优先临时 .command + open（不触发 TCC），AppleScript 备选；
      * - Linux：best-effort 常见终端，全部失败则回退复制命令。
      */
-    private async launchLoginTerminal(launch: CliLaunchCommand | null): Promise<{ ok: boolean; message?: string }> {
+    private async launchLoginTerminal(launch: CliLaunchCommand | null, preferCmd = false): Promise<{ ok: boolean; message?: string }> {
         if (!launch) {
             return { ok: false, message: t('loginGuide.noLaunch') };
         }
         const env = stripLoginEnv(this.currentEnv()) as NodeJS.ProcessEnv;
         try {
             if (process.platform === 'win32') {
-                const hasWt = detectWindowsTerminal(this.currentEnv(), fs.existsSync);
+                // 中风险 1：已运行的 Windows Terminal 不继承我们 spawn 的 env。
+                // 检测到凭据/配置目录变量时强制走 cmd：start 出来的新 cmd 会继承我们剥离后的 env。
+                const hasWt = !preferCmd && detectWindowsTerminal(this.currentEnv(), fs.existsSync);
                 if (hasWt) {
                     const wt = buildWindowsInvocation(launch, true);
                     if (await this.spawnDetached(wt.file, wt.args, env)) return { ok: true };

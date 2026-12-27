@@ -116,7 +116,10 @@ export default class BuddyBridgePlugin extends Plugin {
     async applyModelCatalog(models: ModelInfo[]): Promise<void> {
         const normalized = normalizeModelCatalog(models);
         if (normalized.length === 0) return;
-        if (JSON.stringify(normalized) === JSON.stringify(this.settings.modelCatalog)) return;
+        // 顺序变化（CLI 返回顺序不稳定）不算目录更新，避免重复写盘
+        const signature = (list: ModelInfo[]) =>
+            JSON.stringify([...list].sort((a, b) => a.id.localeCompare(b.id)));
+        if (signature(normalized) === signature(this.settings.modelCatalog)) return;
         this.settings.modelCatalog = normalized;
         this.settings.modelCatalogUpdatedAt = Date.now();
         try {
@@ -132,20 +135,14 @@ export default class BuddyBridgePlugin extends Plugin {
         } catch (e) {
             console.error('[BB] 刷新模型指示器失败:', e);
         }
-        try {
-            // 设置页正打开时重渲染，让下拉立即看到新目录
-            if (this.settingTab?.containerEl?.isConnected) {
-                this.settingTab.display();
-            }
-        } catch (e) {
-            console.error('[BB] 刷新设置页失败:', e);
-        }
+        // 不再自动 display() 设置页：整页重渲染会打断用户正在编辑的设置。
+        // 设置页手动「刷新模型列表」按钮会在完成后自行 display()。
     }
 
     /** P4：拉取实时模型目录（只握手 + session/new，不耗模型额度），供设置页刷新/聊天页懒加载。 */
-    async refreshModelCatalog(): Promise<ModelInfo[] | null> {
+    async refreshModelCatalog(force = false): Promise<ModelInfo[] | null> {
         const vaultPath = (this.app.vault.adapter as { basePath?: string }).basePath;
-        const models = await this.api.refreshModelCatalog(vaultPath);
+        const models = await this.api.refreshModelCatalog(vaultPath, force);
         if (models && models.length > 0) {
             await this.applyModelCatalog(models);
             return models;

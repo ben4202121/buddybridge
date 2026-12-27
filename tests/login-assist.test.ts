@@ -58,10 +58,12 @@ describe('buildCliLaunchCommand（复刻三分支）', () => {
         });
     });
 
-    it('裸 codebuddy / 相对路径 → 拒绝（GUI 终端没有 PATH）', () => {
+    it('裸 codebuddy / 相对路径 / 控制字符 → 拒绝（GUI 终端没有 PATH；防注入）', () => {
         expect(buildCliLaunchCommand('codebuddy', undefined, 'win32')).toBeNull();
         expect(buildCliLaunchCommand('tools/codebuddy', '/usr/bin/node', 'darwin')).toBeNull();
         expect(buildCliLaunchCommand('', undefined, 'darwin')).toBeNull();
+        expect(buildCliLaunchCommand('/tmp/a\nb/codebuddy', '/usr/bin/node', 'darwin')).toBeNull();
+        expect(buildCliLaunchCommand('/tmp/a\0b/codebuddy', '/usr/bin/node', 'darwin')).toBeNull();
     });
 
     it('裸 node（PATH 依赖）→ 拒绝', () => {
@@ -106,17 +108,19 @@ describe('macOS / POSIX 启动', () => {
         );
     });
 
-    it('.command 文件含 shebang + 可执行命令（open 方式不触发 TCC）', () => {
+    it('.command 文件含 shebang + 显式 unset 环境变量 + 可执行命令（open 方式不触发 TCC）', () => {
         const content = buildCommandFileContent(argv);
         expect(content.startsWith('#!/bin/sh\n')).toBe(true);
+        expect(content).toContain('unset CODEBUDDY_API_KEY CODEBUDDY_AUTH_TOKEN CODEBUDDY_CONFIG_DIR WORKBUDDY_CONFIG_DIR');
         expect(content).toContain(buildPosixCommand(argv));
     });
 
-    it('AppleScript 备选：转义反斜杠与双引号', () => {
+    it('AppleScript 备选：转义反斜杠与双引号，并在命令前 unset 环境变量', () => {
         const script = buildAppleScript(['/Users/u/a"b/node', '/Users/u/cli']);
         expect(script).toContain('tell application "Terminal"');
         expect(script).toContain('do script');
         expect(script).toContain('a\\"b');
+        expect(script).toContain('unset CODEBUDDY_API_KEY');
     });
 });
 
@@ -133,14 +137,29 @@ describe('detectWindowsTerminal', () => {
 });
 
 describe('登录环境变量（第 7 条）', () => {
-    it('进程环境与 settings.json 的 env 都会被识别', () => {
-        const env = { CODEBUDDY_API_KEY: 'k', CODEBUDDY_AUTH_TOKEN: 't' };
-        const settings = { env: { CODEBUDDY_API_KEY: 'sk' } };
+    it('进程环境与 settings.json 的 env 都会被识别，含配置目录污染（中风险 2）', () => {
+        const env = {
+            CODEBUDDY_API_KEY: 'k',
+            CODEBUDDY_AUTH_TOKEN: 't',
+            CODEBUDDY_CONFIG_DIR: 'C:\\Users\\u\\.workbuddy',
+        };
+        const settings = {
+            env: {
+                CODEBUDDY_API_KEY: 'sk',
+                CODEBUDDY_CONFIG_DIR: '/Users/u/.workbuddy',
+            },
+        };
         expect(findLoginEnvOverrides(env, settings)).toEqual([
             'CODEBUDDY_API_KEY',
             'CODEBUDDY_AUTH_TOKEN',
+            'CODEBUDDY_CONFIG_DIR（指向 .workbuddy）',
             'CODEBUDDY_API_KEY（settings.json）',
+            'CODEBUDDY_CONFIG_DIR（settings.json，指向 .workbuddy）',
         ]);
+    });
+
+    it('配置目录不是 .workbuddy → 不重复警告（自定义配置目录允许）', () => {
+        expect(findLoginEnvOverrides({ CODEBUDDY_CONFIG_DIR: '/Users/u/.codebuddy' }, null)).toEqual([]);
     });
 
     it('空值/无配置 → []', () => {

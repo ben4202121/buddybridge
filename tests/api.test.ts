@@ -3,6 +3,8 @@ import { BuddyBridgeAPI, parseStreamLine, parseMessageBlock, blockToChunk, parse
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { AcpSessionManager } from '../src/acp/manager';
+import type { ModelInfo } from '../src/models';
 
 jest.mock('child_process');
 const mockedSpawn = spawn as jest.MockedFunction<typeof spawn>;
@@ -1259,5 +1261,37 @@ describe('resolveCodebuddyPath 官方优先（P1.1）', () => {
     it('falls back to the bundled CLI only when no official CLI exists', () => {
         fs.rmSync(path.join(tempDir, 'npm'), { recursive: true, force: true });
         expect(resolveCodebuddyPath('')).toBe(bundledExe);
+    });
+});
+
+describe('refreshModelCatalog 去重 / 冷却（中风险 3）', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    it('并发调用共享 in-flight，只 spawn 一次', async () => {
+        let resolveFetch!: (v: ModelInfo[] | null) => void;
+        const spy = jest.spyOn(AcpSessionManager.prototype, 'fetchModelCatalog')
+            .mockImplementation(() => new Promise((r) => { resolveFetch = r; }));
+        const api = new BuddyBridgeAPI();
+        const p1 = api.refreshModelCatalog();
+        const p2 = api.refreshModelCatalog();
+        resolveFetch([{ id: 'x', name: 'X', free: true, source: 'acp' }]);
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(r1).toHaveLength(1);
+        expect(r2).toHaveLength(1);
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('失败后冷却期内不再自动重试；force 可绕过', async () => {
+        const spy = jest.spyOn(AcpSessionManager.prototype, 'fetchModelCatalog')
+            .mockRejectedValue(new Error('boom'));
+        const api = new BuddyBridgeAPI();
+        await expect(api.refreshModelCatalog()).rejects.toThrow('boom');
+        expect(await api.refreshModelCatalog()).toBeNull(); // 冷却期直接返回 null，不再 spawn
+        expect(spy).toHaveBeenCalledTimes(1);
+
+        spy.mockResolvedValue([{ id: 'x', name: 'X', free: true, source: 'acp' }]);
+        const forced = await api.refreshModelCatalog(undefined, true);
+        expect(forced).toHaveLength(1);
+        expect(spy).toHaveBeenCalledTimes(2);
     });
 });

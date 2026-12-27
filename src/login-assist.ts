@@ -66,6 +66,8 @@ export function buildCliLaunchCommand(
 ): CliLaunchCommand | null {
     const cli = scriptPath.trim();
     if (!cli || isBareFallback(cli)) return null;
+    // 控制字符不允许进入 shell/AppleScript 命令（\r\n 可造成命令注入/截断；NUL 非法）
+    if (/[\r\n\0]/.test(cli)) return null;
 
     if (isWindowsWrapper(cli)) {
         const argv = [cli];
@@ -73,7 +75,7 @@ export function buildCliLaunchCommand(
     }
 
     const node = (nodePath?.trim() || findNodeExecutable() || '').trim();
-    if (!node || node === 'node' || isBareFallback(node)) {
+    if (!node || node === 'node' || isBareFallback(node) || /[\r\n\0]/.test(node)) {
         // GUI 终端缺少 PATH：不接受裸 node
         return null;
     }
@@ -128,21 +130,30 @@ export function buildPosixCommand(argv: string[]): string {
 /**
  * macOS 优先方案：写一个临时 .command 文件再 `open`，不触发「Obsidian 想控制 Terminal」
  * 的自动化（TCC）授权；AppleScript 只作为备选。
+ *
+ * 重要（中风险 1）：open 启动的 Terminal 继承 launchd 环境，不继承我们 spawn 时传的 env。
+ * 因此必须在脚本里**显式 unset** 凭据/配置目录变量，否则用户 shell 里的
+ * CODEBUDDY_CONFIG_DIR / CODEBUDDY_API_KEY 会让终端登录失败。
  */
-export function buildCommandFileContent(argv: string[]): string {
-    return `#!/bin/sh\n# BuddyBridge CodeBuddy CLI login\n${buildPosixCommand(argv)}\n`;
+export function buildCommandFileContent(argv: string[], envKeys: readonly string[] = LOGIN_ENV_KEYS): string {
+    const unset = envKeys.length > 0 ? `unset ${envKeys.join(' ')}\n` : '';
+    return `#!/bin/sh\n# BuddyBridge CodeBuddy CLI login\n${unset}${buildPosixCommand(argv)}\n`;
 }
 
 /** macOS 备选方案：AppleScript 让 Terminal 执行命令（会触发 TCC 自动化授权）。 */
-export function buildAppleScript(argv: string[]): string {
-    const command = buildPosixCommand(argv).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+export function buildAppleScript(argv: string[], envKeys: readonly string[] = LOGIN_ENV_KEYS): string {
+    const prefix = envKeys.length > 0 ? `unset ${envKeys.join(' ')}; ` : '';
+    const command = (prefix + buildPosixCommand(argv))
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"');
     return `tell application "Terminal"\n  do script "${command}"\n  activate\nend tell`;
 }
 
 /**
- * 检测会覆盖终端登录的凭据环境变量：
- * - 进程环境里的 CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN；
- * - `~/.codebuddy/settings.json` 的 env 字段里配置的同名变量（CLI 自己也读）。
+ * 检测会覆盖终端登录的环境变量：
+ * - 进程环境 / settings.json env 里的 CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN；
+ * - CODEBUDDY_CONFIG_DIR / WORKBUDDY_CONFIG_DIR 指向 .workbuddy（会读错登录目录，
+ *   中风险 2：之前漏了这条）。
  * 返回给用户看的变量名列表（settings.json 的会标注来源）。
  */
 export function findLoginEnvOverrides(env: Record<string, string | undefined>, cliSettings: unknown): string[] {
@@ -150,6 +161,11 @@ export function findLoginEnvOverrides(env: Record<string, string | undefined>, c
     for (const key of AUTH_OVERRIDE_KEYS) {
         if (env[key]) found.push(key);
     }
+    const processConfigDir = env.CODEBUDDY_CONFIG_DIR || env.WORKBUDDY_CONFIG_DIR;
+    if (isWorkbuddyConfigDir(processConfigDir)) {
+        found.push('CODEBUDDY_CONFIG_DIR（指向 .workbuddy）');
+    }
+
     const settingsEnv = isObject(cliSettings) && isObject(cliSettings.env) ? cliSettings.env : null;
     if (settingsEnv) {
         for (const key of AUTH_OVERRIDE_KEYS) {
@@ -158,8 +174,24 @@ export function findLoginEnvOverrides(env: Record<string, string | undefined>, c
                 found.push(`${key}（settings.json）`);
             }
         }
+        const settingsConfigDir = getStringFromRecord(settingsEnv, 'CODEBUDDY_CONFIG_DIR')
+            || getStringFromRecord(settingsEnv, 'WORKBUDDY_CONFIG_DIR');
+        if (isWorkbuddyConfigDir(settingsConfigDir)) {
+            found.push('CODEBUDDY_CONFIG_DIR（settings.json，指向 .workbuddy）');
+        }
     }
     return found;
+}
+
+/** 配置目录是否指向 WorkBuddy 的私有目录（CLI 会读错登录态）。 */
+export function isWorkbuddyConfigDir(dir: string | undefined): boolean {
+    if (!dir) return false;
+    return /(?:^|[\\/])\.workbuddy(?:[\\/]|$)/i.test(dir);
+}
+
+function getStringFromRecord(record: Record<string, unknown>, key: string): string | undefined {
+    const value = record[key];
+    return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
 }
 
 /**

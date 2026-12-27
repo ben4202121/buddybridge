@@ -9,6 +9,9 @@ import type { ModelInfo } from './models';
 
 const TIMEOUT = 60_000; // 60 秒空闲超时：连续无输出即判卡死（v2.7.1 由固定总超时改为空闲超时）
 
+/** 模型目录刷新失败后的冷却时间（避免每次打开面板都重试 spawn CLI）。 */
+export const CATALOG_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+
 /**
  * 终止 CLI 进程（含子进程树）。Windows 上 spawn .cmd/.exe wrapper 时 proc.kill() 只杀 shell，
  * 真正的 codebuddy 子进程仍存活（= 幽灵进程，前端报错后仍在后台继续执行），故用 taskkill /T /F 杀整棵树。
@@ -597,6 +600,10 @@ export class BuddyBridgeAPI {
     private defaultModel = 'auto';
     /** P1 常驻 ACP 会话管理器（懒初始化；切回 print 即销毁） */
     private acp: AcpSessionManager | null = null;
+    /** P4：模型目录刷新去重（侧栏+主面板同时打开时只 spawn 一次）。 */
+    private catalogRefreshInFlight: Promise<ModelInfo[] | null> | null = null;
+    /** P4：最近一次目录刷新失败时间（冷却期内不再自动重试；手动刷新可 force 绕过）。 */
+    private catalogRefreshFailedAt = 0;
     /**
      * 在途流式请求的取消句柄表：sessionId → cancel 回调。
      * 传输层按会话并发：每个会话的流式各占一个独立进程（每条消息一个 spawn），
@@ -699,10 +706,36 @@ export class BuddyBridgeAPI {
 
     /**
      * P4：拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
-     * 已有 ACP manager 则复用它；print 模式用临时 manager，用完即销毁。
-     * 失败抛错，由设置页/聊天页捕获并提示。
+     * - 并发调用共享同一个 in-flight Promise（侧栏+主面板不会各起一个 CLI）；
+     * - 失败后进入冷却期（CATALOG_REFRESH_COOLDOWN_MS），避免每次打开面板都重试；
+     * - force=true（设置页手动刷新）绕过冷却，但仍复用 in-flight。
      */
-    async refreshModelCatalog(vaultPath?: string): Promise<ModelInfo[] | null> {
+    async refreshModelCatalog(vaultPath?: string, force = false): Promise<ModelInfo[] | null> {
+        if (this.catalogRefreshInFlight) return this.catalogRefreshInFlight;
+        if (!force && Date.now() - this.catalogRefreshFailedAt < CATALOG_REFRESH_COOLDOWN_MS) {
+            return null;
+        }
+        const task = this.doRefreshModelCatalog(vaultPath)
+            .then((models) => {
+                if (models && models.length > 0) {
+                    this.catalogRefreshFailedAt = 0;
+                } else {
+                    this.catalogRefreshFailedAt = Date.now();
+                }
+                return models;
+            })
+            .catch((e) => {
+                this.catalogRefreshFailedAt = Date.now();
+                throw e;
+            })
+            .finally(() => {
+                this.catalogRefreshInFlight = null;
+            });
+        this.catalogRefreshInFlight = task;
+        return task;
+    }
+
+    private async doRefreshModelCatalog(vaultPath?: string): Promise<ModelInfo[] | null> {
         if (this.acp) {
             return this.acp.fetchModelCatalog(vaultPath);
         }

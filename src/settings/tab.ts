@@ -128,7 +128,7 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
                 .onClick(async () => {
                     btn.setDisabled(true);
                     try {
-                        const models = await plugin.refreshModelCatalog();
+                        const models = await plugin.refreshModelCatalog(true);
                         if (models && models.length > 0) {
                             new Notice(tF('settings.modelRefreshed', { n: models.length }));
                             this.display();

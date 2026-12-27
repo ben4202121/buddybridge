@@ -1193,6 +1193,7 @@ function isAuthFailureText(text) {
 
 // src/api.ts
 var TIMEOUT = 6e4;
+var CATALOG_REFRESH_COOLDOWN_MS = 5 * 60 * 1e3;
 function killProcTree(proc) {
   try {
     if (process.platform === "win32" && proc.pid) {
@@ -1615,6 +1616,10 @@ var BuddyBridgeAPI = class {
     this.defaultModel = "auto";
     /** P1 常驻 ACP 会话管理器（懒初始化；切回 print 即销毁） */
     this.acp = null;
+    /** P4：模型目录刷新去重（侧栏+主面板同时打开时只 spawn 一次）。 */
+    this.catalogRefreshInFlight = null;
+    /** P4：最近一次目录刷新失败时间（冷却期内不再自动重试；手动刷新可 force 绕过）。 */
+    this.catalogRefreshFailedAt = 0;
     /**
      * 在途流式请求的取消句柄表：sessionId → cancel 回调。
      * 传输层按会话并发：每个会话的流式各占一个独立进程（每条消息一个 spawn），
@@ -1700,10 +1705,33 @@ var BuddyBridgeAPI = class {
   }
   /**
    * P4：拉取一次实时模型目录（只握手 + session/new，不发 prompt、不耗模型额度）。
-   * 已有 ACP manager 则复用它；print 模式用临时 manager，用完即销毁。
-   * 失败抛错，由设置页/聊天页捕获并提示。
+   * - 并发调用共享同一个 in-flight Promise（侧栏+主面板不会各起一个 CLI）；
+   * - 失败后进入冷却期（CATALOG_REFRESH_COOLDOWN_MS），避免每次打开面板都重试；
+   * - force=true（设置页手动刷新）绕过冷却，但仍复用 in-flight。
    */
-  async refreshModelCatalog(vaultPath) {
+  async refreshModelCatalog(vaultPath, force = false) {
+    if (this.catalogRefreshInFlight)
+      return this.catalogRefreshInFlight;
+    if (!force && Date.now() - this.catalogRefreshFailedAt < CATALOG_REFRESH_COOLDOWN_MS) {
+      return null;
+    }
+    const task = this.doRefreshModelCatalog(vaultPath).then((models) => {
+      if (models && models.length > 0) {
+        this.catalogRefreshFailedAt = 0;
+      } else {
+        this.catalogRefreshFailedAt = Date.now();
+      }
+      return models;
+    }).catch((e) => {
+      this.catalogRefreshFailedAt = Date.now();
+      throw e;
+    }).finally(() => {
+      this.catalogRefreshInFlight = null;
+    });
+    this.catalogRefreshInFlight = task;
+    return task;
+  }
+  async doRefreshModelCatalog(vaultPath) {
     if (this.acp) {
       return this.acp.fetchModelCatalog(vaultPath);
     }
@@ -2339,6 +2367,7 @@ var ZH = {
   "loginGuide.step1Title": "\u2460 \u6253\u5F00\u767B\u5F55\u7A97\u53E3",
   "loginGuide.openBtn": "\u6253\u5F00\u767B\u5F55\u7A97\u53E3",
   "loginGuide.openOk": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u5DF2\u590D\u5236 /login\u3002\u8BF7\u5728\u7A97\u53E3\u91CC\u7C98\u8D34\u5E76\u56DE\u8F66\u3002",
+  "loginGuide.openOkCopyFail": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u4F46\u81EA\u52A8\u590D\u5236 /login \u5931\u8D25\uFF1A\u8BF7\u5728\u7A97\u53E3\u91CC\u624B\u52A8\u8F93\u5165 /login \u540E\u56DE\u8F66\u3002",
   "loginGuide.openFail": "\u6CA1\u80FD\u81EA\u52A8\u6253\u5F00\u7A97\u53E3\uFF1A{msg}\u3002\u8BF7\u590D\u5236\u4E0B\u9762\u7684\u542F\u52A8\u547D\u4EE4\uFF0C\u81EA\u5DF1\u6253\u5F00\u547D\u4EE4\u884C\u7A97\u53E3\u7C98\u8D34\u8FD0\u884C\u3002",
   "loginGuide.noLaunch": "\u65E0\u6CD5\u6784\u9020\u5B8C\u6574\u542F\u52A8\u547D\u4EE4\uFF08\u6CA1\u6709\u89E3\u6790\u5230 CLI \u6216 Node \u7684\u5B8C\u6574\u8DEF\u5F84\uFF09\u3002\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u9875\u7684 CodeBuddy \u8DEF\u5F84 / Node \u8DEF\u5F84\u3002",
   "loginGuide.commandLabel": "\u542F\u52A8\u547D\u4EE4\uFF08\u5907\u7528\uFF0C\u53EF\u590D\u5236\uFF09",
@@ -2553,6 +2582,7 @@ var EN = {
   "loginGuide.step1Title": "\u2460 Open the login window",
   "loginGuide.openBtn": "Open login window",
   "loginGuide.openOk": "The login window is open and /login has been copied. Paste it in the window and press Enter.",
+  "loginGuide.openOkCopyFail": "The login window is open, but copying /login failed: type /login in the window and press Enter.",
   "loginGuide.openFail": "Could not open a window automatically: {msg}. Copy the launch command below and run it in a command-line window yourself.",
   "loginGuide.noLaunch": "No complete launch command could be built (the full CLI or Node path was not resolved). Check the CodeBuddy path / Node path in settings.",
   "loginGuide.commandLabel": "Launch command (fallback, copyable)",
@@ -3374,16 +3404,20 @@ var LoginGuideModal = class extends import_obsidian.Modal {
     this.launchBtn.onclick = () => {
       void this.handleLaunch();
     };
-    const cmdLabel = contentEl.createDiv({ cls: "buddybridge-login-guide-label", text: t("loginGuide.commandLabel") });
-    cmdLabel.addClass("buddybridge-login-guide-muted");
-    contentEl.createEl("code", {
-      cls: "buddybridge-login-guide-command",
-      text: this.options.commandDisplay
-    });
-    const copyCmdBtn = contentEl.createEl("button", { text: t("loginGuide.copyCommandBtn") });
-    copyCmdBtn.onclick = () => {
-      void this.handleCopy(this.options.commandDisplay, t("loginGuide.commandCopied"));
-    };
+    if (this.options.commandDisplay) {
+      const cmdLabel = contentEl.createDiv({ cls: "buddybridge-login-guide-label", text: t("loginGuide.commandLabel") });
+      cmdLabel.addClass("buddybridge-login-guide-muted");
+      contentEl.createEl("code", {
+        cls: "buddybridge-login-guide-command",
+        text: this.options.commandDisplay
+      });
+      const copyCmdBtn = contentEl.createEl("button", { text: t("loginGuide.copyCommandBtn") });
+      copyCmdBtn.onclick = () => {
+        void this.handleCopy(this.options.commandDisplay, t("loginGuide.commandCopied"));
+      };
+    } else {
+      contentEl.createEl("p", { cls: "buddybridge-login-guide-muted", text: t("loginGuide.noLaunch") });
+    }
     const s2 = contentEl.createDiv({ cls: "buddybridge-login-guide-step" });
     s2.createDiv({ cls: "buddybridge-login-guide-step-title", text: t("loginGuide.step2Title") });
     s2.createEl("p", { cls: "buddybridge-login-guide-muted", text: t("loginGuide.step2Detail") });
@@ -3417,14 +3451,21 @@ var LoginGuideModal = class extends import_obsidian.Modal {
       const res = await this.options.onLaunch();
       if (res.ok) {
         this.launched = true;
-        await this.options.onCopy("/login");
-        new import_obsidian.Notice(t("loginGuide.openOk"));
+        try {
+          await this.options.onCopy("/login");
+          new import_obsidian.Notice(t("loginGuide.openOk"));
+        } catch (e) {
+          console.error("[BB] \u590D\u5236 /login \u5931\u8D25:", e);
+          new import_obsidian.Notice(t("loginGuide.openOkCopyFail"));
+        }
         this.setStatus(t("loginGuide.waiting"));
-      } else {
-        new import_obsidian.Notice(tF("loginGuide.openFail", { msg: (_a = res.message) != null ? _a : "" }));
-        await this.options.onCopy(this.options.commandDisplay);
-        this.setStatus(tF("loginGuide.openFail", { msg: (_b = res.message) != null ? _b : "" }));
+        return;
       }
+      new import_obsidian.Notice(tF("loginGuide.openFail", { msg: (_a = res.message) != null ? _a : "" }));
+      if (this.options.commandDisplay) {
+        await this.options.onCopy(this.options.commandDisplay);
+      }
+      this.setStatus(tF("loginGuide.openFail", { msg: (_b = res.message) != null ? _b : "" }));
     } catch (e) {
       new import_obsidian.Notice(tF("loginGuide.openFail", { msg: String(e) }));
     } finally {
@@ -3495,12 +3536,14 @@ function buildCliLaunchCommand(scriptPath, nodePath, platform = process.platform
   const cli = scriptPath.trim();
   if (!cli || isBareFallback(cli))
     return null;
+  if (/[\r\n\0]/.test(cli))
+    return null;
   if (isWindowsWrapper(cli)) {
     const argv2 = [cli];
     return { argv: argv2, display: formatArgv(argv2, platform), viaNode: false };
   }
   const node = ((nodePath == null ? void 0 : nodePath.trim()) || findNodeExecutable() || "").trim();
-  if (!node || node === "node" || isBareFallback(node)) {
+  if (!node || node === "node" || isBareFallback(node) || /[\r\n\0]/.test(node)) {
     return null;
   }
   const argv = [node, cli];
@@ -3532,14 +3575,17 @@ function detectWindowsTerminal(env, exists) {
 function buildPosixCommand(argv) {
   return argv.map(quotePosixPath).join(" ");
 }
-function buildCommandFileContent(argv) {
+function buildCommandFileContent(argv, envKeys = LOGIN_ENV_KEYS) {
+  const unset = envKeys.length > 0 ? `unset ${envKeys.join(" ")}
+` : "";
   return `#!/bin/sh
 # BuddyBridge CodeBuddy CLI login
-${buildPosixCommand(argv)}
+${unset}${buildPosixCommand(argv)}
 `;
 }
-function buildAppleScript(argv) {
-  const command = buildPosixCommand(argv).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+function buildAppleScript(argv, envKeys = LOGIN_ENV_KEYS) {
+  const prefix = envKeys.length > 0 ? `unset ${envKeys.join(" ")}; ` : "";
+  const command = (prefix + buildPosixCommand(argv)).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return `tell application "Terminal"
   do script "${command}"
   activate
@@ -3551,6 +3597,10 @@ function findLoginEnvOverrides(env, cliSettings) {
     if (env[key])
       found.push(key);
   }
+  const processConfigDir = env.CODEBUDDY_CONFIG_DIR || env.WORKBUDDY_CONFIG_DIR;
+  if (isWorkbuddyConfigDir(processConfigDir)) {
+    found.push("CODEBUDDY_CONFIG_DIR\uFF08\u6307\u5411 .workbuddy\uFF09");
+  }
   const settingsEnv = isObject(cliSettings) && isObject(cliSettings.env) ? cliSettings.env : null;
   if (settingsEnv) {
     for (const key of AUTH_OVERRIDE_KEYS) {
@@ -3559,8 +3609,21 @@ function findLoginEnvOverrides(env, cliSettings) {
         found.push(`${key}\uFF08settings.json\uFF09`);
       }
     }
+    const settingsConfigDir = getStringFromRecord(settingsEnv, "CODEBUDDY_CONFIG_DIR") || getStringFromRecord(settingsEnv, "WORKBUDDY_CONFIG_DIR");
+    if (isWorkbuddyConfigDir(settingsConfigDir)) {
+      found.push("CODEBUDDY_CONFIG_DIR\uFF08settings.json\uFF0C\u6307\u5411 .workbuddy\uFF09");
+    }
   }
   return found;
+}
+function isWorkbuddyConfigDir(dir) {
+  if (!dir)
+    return false;
+  return /(?:^|[\\/])\.workbuddy(?:[\\/]|$)/i.test(dir);
+}
+function getStringFromRecord(record, key) {
+  const value = record[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : void 0;
 }
 function stripLoginEnv(env) {
   const copy = { ...env };
@@ -4392,7 +4455,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     new LoginGuideModal(this.app, {
       commandDisplay: (_b = launch == null ? void 0 : launch.display) != null ? _b : fallbackLaunchDisplay(cli),
       authEnvOverrides: overrides,
-      onLaunch: () => this.launchLoginTerminal(launch),
+      onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
       onDetect: async () => {
         var _a2, _b2;
         const since = (_b2 = (_a2 = this.loginBannerShownAt) != null ? _a2 : this.loginGuideShownAt) != null ? _b2 : Date.now();
@@ -4412,7 +4475,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    * - macOS：优先临时 .command + open（不触发 TCC），AppleScript 备选；
    * - Linux：best-effort 常见终端，全部失败则回退复制命令。
    */
-  async launchLoginTerminal(launch) {
+  async launchLoginTerminal(launch, preferCmd = false) {
     var _a, _b;
     if (!launch) {
       return { ok: false, message: t("loginGuide.noLaunch") };
@@ -4420,7 +4483,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     const env = stripLoginEnv(this.currentEnv());
     try {
       if (process.platform === "win32") {
-        const hasWt = detectWindowsTerminal(this.currentEnv(), fs2.existsSync);
+        const hasWt = !preferCmd && detectWindowsTerminal(this.currentEnv(), fs2.existsSync);
         if (hasWt) {
           const wt = buildWindowsInvocation(launch, true);
           if (await this.spawnDetached(wt.file, wt.args, env))
@@ -5452,7 +5515,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian4.PluginSettingTab {
     }).addButton((btn) => btn.setButtonText(t("settings.modelRefreshBtn")).setTooltip(t("settings.modelRefreshTooltip")).onClick(async () => {
       btn.setDisabled(true);
       try {
-        const models = await plugin.refreshModelCatalog();
+        const models = await plugin.refreshModelCatalog(true);
         if (models && models.length > 0) {
           new import_obsidian4.Notice(tF("settings.modelRefreshed", { n: models.length }));
           this.display();
@@ -5900,11 +5963,12 @@ var BuddyBridgePlugin = class extends import_obsidian5.Plugin {
    * 由 ACP session/new 与 config_option_update 触发；config 更新可能频繁，故先比较再写盘。
    */
   async applyModelCatalog(models) {
-    var _a, _b, _c;
+    var _a;
     const normalized = normalizeModelCatalog(models);
     if (normalized.length === 0)
       return;
-    if (JSON.stringify(normalized) === JSON.stringify(this.settings.modelCatalog))
+    const signature = (list) => JSON.stringify([...list].sort((a, b) => a.id.localeCompare(b.id)));
+    if (signature(normalized) === signature(this.settings.modelCatalog))
       return;
     this.settings.modelCatalog = normalized;
     this.settings.modelCatalogUpdatedAt = Date.now();
@@ -5921,18 +5985,11 @@ var BuddyBridgePlugin = class extends import_obsidian5.Plugin {
     } catch (e) {
       console.error("[BB] \u5237\u65B0\u6A21\u578B\u6307\u793A\u5668\u5931\u8D25:", e);
     }
-    try {
-      if ((_c = (_b = this.settingTab) == null ? void 0 : _b.containerEl) == null ? void 0 : _c.isConnected) {
-        this.settingTab.display();
-      }
-    } catch (e) {
-      console.error("[BB] \u5237\u65B0\u8BBE\u7F6E\u9875\u5931\u8D25:", e);
-    }
   }
   /** P4：拉取实时模型目录（只握手 + session/new，不耗模型额度），供设置页刷新/聊天页懒加载。 */
-  async refreshModelCatalog() {
+  async refreshModelCatalog(force = false) {
     const vaultPath = this.app.vault.adapter.basePath;
-    const models = await this.api.refreshModelCatalog(vaultPath);
+    const models = await this.api.refreshModelCatalog(vaultPath, force);
     if (models && models.length > 0) {
       await this.applyModelCatalog(models);
       return models;
