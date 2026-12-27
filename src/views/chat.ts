@@ -22,6 +22,7 @@ import { LoginGuideModal } from './login-guide';
 import {
     buildCliLaunchCommand,
     buildWindowsInvocation,
+    buildWindowsLoginLauncherFile,
     detectWindowsTerminal,
     buildCommandFileContent,
     buildAppleScript,
@@ -1046,8 +1047,22 @@ export class BuddyBridgeChatView extends ItemView {
         const env = stripLoginEnv(this.currentEnv()) as NodeJS.ProcessEnv;
         try {
             if (process.platform === 'win32') {
-                // 中风险 1：已运行的 Windows Terminal 不继承我们 spawn 的 env。
-                // 检测到凭据/配置目录变量时强制走 cmd：start 出来的新 cmd 会继承我们剥离后的 env。
+                // 自动登录优先：临时 .cmd 里带中文提示，并在 3 秒后自动发送 /login + 回车。
+                // 用批处理承载复杂引号，外层只引用临时文件路径，避免 start 的多层引号问题。
+                try {
+                    const launcher = path.join(os.tmpdir(), `buddybridge-login-${Date.now()}.cmd`);
+                    fs.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv), 'utf-8');
+                    if (await this.runCommand('cmd.exe', ['/c', 'start', '', 'cmd.exe', '/k', launcher], env)) {
+                        setTimeout(() => {
+                            try { fs.unlinkSync(launcher); } catch { /* ignore */ }
+                        }, 5 * 60_000).unref?.();
+                        return { ok: true };
+                    }
+                } catch (e) {
+                    console.error('[BB] 写入 Windows 登录启动器失败:', e);
+                }
+                // 回退：无法自动输入时的直接启动（仍带剥离后的环境）
+                // 中风险 1：已运行的 Windows Terminal 不继承我们 spawn 的 env，有覆盖变量时走 cmd。
                 const hasWt = !preferCmd && detectWindowsTerminal(this.currentEnv(), fs.existsSync);
                 if (hasWt) {
                     const wt = buildWindowsInvocation(launch, true);
@@ -1118,10 +1133,10 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     /** 运行短命令并等待退出码（macOS open/osascript 需要看真实结果，不能只看 spawn 成功）。 */
-    private runCommand(file: string, args: string[]): Promise<boolean> {
+    private runCommand(file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<boolean> {
         return new Promise((resolve) => {
             try {
-                const child = spawn(file, args, { stdio: 'ignore', windowsHide: true });
+                const child = spawn(file, args, { stdio: 'ignore', windowsHide: true, env });
                 child.once('error', () => resolve(false));
                 child.once('close', (code) => resolve(code === 0));
             } catch {

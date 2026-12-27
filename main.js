@@ -2368,15 +2368,15 @@ var ZH = {
   "loginGuide.envWarn": "\u68C0\u6D4B\u5230 {keys}\uFF1A\u5B83\u4EEC\u4F1A\u8986\u76D6\u4EA4\u4E92\u767B\u5F55\uFF0C\u53EF\u80FD\u5BFC\u81F4\u767B\u5F55\u770B\u4F3C\u6210\u529F\u4F46\u5B9E\u9645\u65E0\u6548\u3002\u8BF7\u5148\u5728\u7EC8\u7AEF\u73AF\u5883\u6216 CLI \u914D\u7F6E\u4E2D\u79FB\u9664\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
   "loginGuide.step1Title": "\u2460 \u6253\u5F00\u767B\u5F55\u7A97\u53E3",
   "loginGuide.openBtn": "\u6253\u5F00\u767B\u5F55\u7A97\u53E3",
-  "loginGuide.openOk": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u5DF2\u590D\u5236 /login\u3002\u8BF7\u5728\u7A97\u53E3\u91CC\u7C98\u8D34\u5E76\u56DE\u8F66\u3002",
-  "loginGuide.openOkCopyFail": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u4F46\u81EA\u52A8\u590D\u5236 /login \u5931\u8D25\uFF1A\u8BF7\u5728\u7A97\u53E3\u91CC\u624B\u52A8\u8F93\u5165 /login \u540E\u56DE\u8F66\u3002",
+  "loginGuide.openOk": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u6B63\u5728\u5C1D\u8BD5\u81EA\u52A8\u8F93\u5165 /login\u3002\u82E5 3 \u79D2\u5185\u6CA1\u6709\u81EA\u52A8\u767B\u5F55\uFF0C\u8BF7\u5728\u7A97\u53E3\u91CC\u7C98\u8D34 /login \u5E76\u56DE\u8F66\u3002",
+  "loginGuide.openOkCopyFail": "\u767B\u5F55\u7A97\u53E3\u5DF2\u6253\u5F00\uFF1B\u81EA\u52A8\u590D\u5236 /login \u5931\u8D25\u3002\u82E5 3 \u79D2\u540E\u6CA1\u6709\u81EA\u52A8\u767B\u5F55\uFF0C\u8BF7\u624B\u52A8\u8F93\u5165 /login \u540E\u56DE\u8F66\u3002",
   "loginGuide.openFail": "\u6CA1\u80FD\u81EA\u52A8\u6253\u5F00\u7A97\u53E3\uFF1A{msg}\u3002\u8BF7\u590D\u5236\u4E0B\u9762\u7684\u542F\u52A8\u547D\u4EE4\uFF0C\u81EA\u5DF1\u6253\u5F00\u547D\u4EE4\u884C\u7A97\u53E3\u7C98\u8D34\u8FD0\u884C\u3002",
   "loginGuide.noLaunch": "\u65E0\u6CD5\u6784\u9020\u5B8C\u6574\u542F\u52A8\u547D\u4EE4\uFF08\u6CA1\u6709\u89E3\u6790\u5230 CLI \u6216 Node \u7684\u5B8C\u6574\u8DEF\u5F84\uFF09\u3002\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u9875\u7684 CodeBuddy \u8DEF\u5F84 / Node \u8DEF\u5F84\u3002",
   "loginGuide.commandLabel": "\u542F\u52A8\u547D\u4EE4\uFF08\u5907\u7528\uFF0C\u53EF\u590D\u5236\uFF09",
   "loginGuide.copyCommandBtn": "\u590D\u5236\u542F\u52A8\u547D\u4EE4",
   "loginGuide.commandCopied": "\u542F\u52A8\u547D\u4EE4\u5DF2\u590D\u5236\u3002",
   "loginGuide.step2Title": "\u2461 \u5728\u7A97\u53E3\u91CC\u8F93\u5165 /login",
-  "loginGuide.step2Detail": "\u5728\u6253\u5F00\u7684\u547D\u4EE4\u884C\u7A97\u53E3\u91CC\uFF0C\u7C98\u8D34 /login \u540E\u56DE\u8F66\u3002\u82E5 CLI \u8BE2\u95EE \u201CDo you trust the files in this folder?\u201D\uFF0C\u76F4\u63A5\u6309\u56DE\u8F66\uFF08\u9ED8\u8BA4\u4FE1\u4EFB\u5F53\u524D\u6587\u4EF6\u5939\uFF09\u3002\u6D4F\u89C8\u5668\u4F1A\u5F39\u51FA\u6388\u6743\u9875\uFF0C\u8BF7\u5728 5 \u5206\u949F\u5185\u5B8C\u6210\uFF1B\u7A97\u53E3\u5148\u4E0D\u8981\u5173\u3002",
+  "loginGuide.step2Detail": "\u7A97\u53E3\u4F1A\u81EA\u52A8\u5C1D\u8BD5\u8F93\u5165 /login\uFF1B\u82E5\u6CA1\u6709\u51FA\u73B0\uFF0C\u8BF7\u5728\u7A97\u53E3\u91CC\u7C98\u8D34 /login \u540E\u56DE\u8F66\u3002\u82E5 CLI \u8BE2\u95EE \u201CDo you trust the files in this folder?\u201D\uFF0C\u76F4\u63A5\u6309\u56DE\u8F66\uFF08\u9ED8\u8BA4\u4FE1\u4EFB\u5F53\u524D\u6587\u4EF6\u5939\uFF09\u3002\u6D4F\u89C8\u5668\u4F1A\u5F39\u51FA\u6388\u6743\u9875\uFF0C\u8BF7\u5728 5 \u5206\u949F\u5185\u5B8C\u6210\uFF1B\u7A97\u53E3\u5148\u4E0D\u8981\u5173\u3002",
   "loginGuide.copyLoginBtn": "\u590D\u5236 /login",
   "loginGuide.loginCopied": "\u5DF2\u590D\u5236 /login\u3002\u8BF7\u7C98\u8D34\u5230 CLI \u7A97\u53E3\u540E\u56DE\u8F66\u3002",
   "loginGuide.step3Title": "\u2462 \u5B8C\u6210\u6D4F\u89C8\u5668\u6388\u6743\u540E\uFF0C\u70B9\u8FD9\u91CC\u68C0\u6D4B",
@@ -2585,15 +2585,15 @@ var EN = {
   "loginGuide.envWarn": "Detected {keys}: they override interactive login, so signing in may appear to work but not take effect. Remove them from the terminal environment or the CLI config, then sign in again.",
   "loginGuide.step1Title": "\u2460 Open the login window",
   "loginGuide.openBtn": "Open login window",
-  "loginGuide.openOk": "The login window is open and /login has been copied. Paste it in the window and press Enter.",
-  "loginGuide.openOkCopyFail": "The login window is open, but copying /login failed: type /login in the window and press Enter.",
+  "loginGuide.openOk": "The login window is open and /login is being typed automatically. If it does not appear within 3 seconds, paste /login in the window and press Enter.",
+  "loginGuide.openOkCopyFail": "The login window is open, but copying /login failed. If /login does not appear automatically, type /login and press Enter.",
   "loginGuide.openFail": "Could not open a window automatically: {msg}. Copy the launch command below and run it in a command-line window yourself.",
   "loginGuide.noLaunch": "No complete launch command could be built (the full CLI or Node path was not resolved). Check the CodeBuddy path / Node path in settings.",
   "loginGuide.commandLabel": "Launch command (fallback, copyable)",
   "loginGuide.copyCommandBtn": "Copy launch command",
   "loginGuide.commandCopied": "Launch command copied.",
   "loginGuide.step2Title": "\u2461 Type /login in the window",
-  "loginGuide.step2Detail": "Paste /login in the command-line window and press Enter. If the CLI asks \u201CDo you trust the files in this folder?\u201D, just press Enter (trust the current folder). A browser page opens for authorization \u2014 finish it within 5 minutes and keep the window open.",
+  "loginGuide.step2Detail": "The window tries to type /login automatically; if it does not appear, paste /login and press Enter. If the CLI asks \u201CDo you trust the files in this folder?\u201D, just press Enter (trust the current folder). A browser page opens for authorization \u2014 finish it within 5 minutes and keep the window open.",
   "loginGuide.copyLoginBtn": "Copy /login",
   "loginGuide.loginCopied": "/login copied. Paste it into the CLI window and press Enter.",
   "loginGuide.step3Title": "\u2462 After finishing browser authorization, click here",
@@ -3602,12 +3602,37 @@ function detectWindowsTerminal(env, exists) {
 function buildPosixCommand(argv) {
   return argv.map(quotePosixPath).join(" ");
 }
+function buildWindowsLoginLauncherFile(argv) {
+  const command = argv.map((p) => quoteWindowsPath(p.replace(/%/g, "%%"))).join(" ");
+  const sendKeys = [
+    'start "" /b powershell -NoProfile -WindowStyle Hidden -Command ',
+    '"Start-Sleep -Seconds 3; ',
+    "$w=New-Object -ComObject WScript.Shell; ",
+    "$w.AppActivate('BuddyBridge Login'); ",
+    "$w.SendKeys('/login{ENTER}')",
+    '"'
+  ].join("");
+  return [
+    "@echo off",
+    "chcp 65001 >nul",
+    "title BuddyBridge Login",
+    "echo.",
+    "echo BuddyBridge: \u6B63\u5728\u6253\u5F00 CodeBuddy \u767B\u5F55\u7A97\u53E3...",
+    "echo \u5982\u679C 3 \u79D2\u5185\u6CA1\u6709\u81EA\u52A8\u51FA\u73B0 /login\uFF0C\u8BF7\u624B\u52A8\u8F93\u5165 /login \u540E\u56DE\u8F66\u3002",
+    "echo \u82E5\u8BE2\u95EE\u662F\u5426\u4FE1\u4EFB\u5F53\u524D\u6587\u4EF6\u5939\uFF0C\u76F4\u63A5\u6309\u56DE\u8F66\u3002",
+    "echo.",
+    sendKeys,
+    command,
+    ""
+  ].join("\r\n");
+}
 function buildCommandFileContent(argv, envKeys = LOGIN_ENV_KEYS) {
   const unset = envKeys.length > 0 ? `unset ${envKeys.join(" ")}
 ` : "";
+  const hint = 'echo "BuddyBridge: \u6B63\u5728\u542F\u52A8 CodeBuddy\u3002\u8BF7\u5728\u754C\u9762\u91CC\u8F93\u5165 /login \u5E76\u56DE\u8F66\uFF1B\u82E5\u8BE2\u95EE\u662F\u5426\u4FE1\u4EFB\u6587\u4EF6\u5939\uFF0C\u6309\u56DE\u8F66\u3002"\n';
   return `#!/bin/sh
 # BuddyBridge CodeBuddy CLI login
-${unset}${buildPosixCommand(argv)}
+${unset}${hint}${buildPosixCommand(argv)}
 `;
 }
 function buildAppleScript(argv, envKeys = LOGIN_ENV_KEYS) {
@@ -4519,13 +4544,28 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    * - Linux：best-effort 常见终端，全部失败则回退复制命令。
    */
   async launchLoginTerminal(launch, preferCmd = false) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     if (!launch) {
       return { ok: false, message: t("loginGuide.noLaunch") };
     }
     const env = stripLoginEnv(this.currentEnv());
     try {
       if (process.platform === "win32") {
+        try {
+          const launcher = path3.join(os.tmpdir(), `buddybridge-login-${Date.now()}.cmd`);
+          fs2.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv), "utf-8");
+          if (await this.runCommand("cmd.exe", ["/c", "start", "", "cmd.exe", "/k", launcher], env)) {
+            (_b = (_a = setTimeout(() => {
+              try {
+                fs2.unlinkSync(launcher);
+              } catch (e) {
+              }
+            }, 5 * 6e4)).unref) == null ? void 0 : _b.call(_a);
+            return { ok: true };
+          }
+        } catch (e) {
+          console.error("[BB] \u5199\u5165 Windows \u767B\u5F55\u542F\u52A8\u5668\u5931\u8D25:", e);
+        }
         const hasWt = !preferCmd && detectWindowsTerminal(this.currentEnv(), fs2.existsSync);
         if (hasWt) {
           const wt = buildWindowsInvocation(launch, true);
@@ -4546,12 +4586,12 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
           console.error("[BB] \u5199\u5165 .command \u5931\u8D25:", e);
         }
         if (commandFile && await this.runCommand("open", [commandFile])) {
-          (_b = (_a = setTimeout(() => {
+          (_d = (_c = setTimeout(() => {
             try {
               fs2.unlinkSync(commandFile);
             } catch (e) {
             }
-          }, 6e4)).unref) == null ? void 0 : _b.call(_a);
+          }, 6e4)).unref) == null ? void 0 : _d.call(_c);
           return { ok: true };
         }
         if (await this.runCommand("osascript", ["-e", buildAppleScript(launch.argv)])) {
@@ -4596,10 +4636,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     });
   }
   /** 运行短命令并等待退出码（macOS open/osascript 需要看真实结果，不能只看 spawn 成功）。 */
-  runCommand(file, args) {
+  runCommand(file, args, env) {
     return new Promise((resolve) => {
       try {
-        const child = (0, import_child_process3.spawn)(file, args, { stdio: "ignore", windowsHide: true });
+        const child = (0, import_child_process3.spawn)(file, args, { stdio: "ignore", windowsHide: true, env });
         child.once("error", () => resolve(false));
         child.once("close", (code) => resolve(code === 0));
       } catch (e) {

@@ -128,6 +128,39 @@ export function buildPosixCommand(argv: string[]): string {
 }
 
 /**
+ * Windows 登录启动器（批处理）：打开一个带中文提示的窗口，3 秒后尝试自动输入
+ * `/login` + 回车；若自动化失败，用户仍能看到窗口里的中文说明手动输入。
+ *
+ * 用批处理文件承载复杂引号（路径空格/括号/&/^/中文），启动行只引用这一个临时文件路径，
+ * 避免 `start` 对多层引号的再解析（2.7.3 的 .cmd 坑）。
+ */
+export function buildWindowsLoginLauncherFile(argv: string[]): string {
+    // 批处理里 % 会做变量展开：路径里的 % 需写成 %%
+    const command = argv.map((p) => quoteWindowsPath(p.replace(/%/g, '%%'))).join(' ');
+    const sendKeys = [
+        'start "" /b powershell -NoProfile -WindowStyle Hidden -Command ',
+        '"Start-Sleep -Seconds 3; ',
+        '$w=New-Object -ComObject WScript.Shell; ',
+        "$w.AppActivate('BuddyBridge Login'); ",
+        "$w.SendKeys('/login{ENTER}')",
+        '"',
+    ].join('');
+    return [
+        '@echo off',
+        'chcp 65001 >nul',
+        'title BuddyBridge Login',
+        'echo.',
+        'echo BuddyBridge: 正在打开 CodeBuddy 登录窗口...',
+        'echo 如果 3 秒内没有自动出现 /login，请手动输入 /login 后回车。',
+        'echo 若询问是否信任当前文件夹，直接按回车。',
+        'echo.',
+        sendKeys,
+        command,
+        '',
+    ].join('\r\n');
+}
+
+/**
  * macOS 优先方案：写一个临时 .command 文件再 `open`，不触发「Obsidian 想控制 Terminal」
  * 的自动化（TCC）授权；AppleScript 只作为备选。
  *
@@ -137,7 +170,8 @@ export function buildPosixCommand(argv: string[]): string {
  */
 export function buildCommandFileContent(argv: string[], envKeys: readonly string[] = LOGIN_ENV_KEYS): string {
     const unset = envKeys.length > 0 ? `unset ${envKeys.join(' ')}\n` : '';
-    return `#!/bin/sh\n# BuddyBridge CodeBuddy CLI login\n${unset}${buildPosixCommand(argv)}\n`;
+    const hint = 'echo "BuddyBridge: 正在启动 CodeBuddy。请在界面里输入 /login 并回车；若询问是否信任文件夹，按回车。"\n';
+    return `#!/bin/sh\n# BuddyBridge CodeBuddy CLI login\n${unset}${hint}${buildPosixCommand(argv)}\n`;
 }
 
 /** macOS 备选方案：AppleScript 让 Terminal 执行命令（会触发 TCC 自动化授权）。 */

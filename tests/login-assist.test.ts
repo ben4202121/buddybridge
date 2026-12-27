@@ -1,6 +1,7 @@
 import {
     buildAppleScript,
     buildCliLaunchCommand,
+    buildWindowsLoginLauncherFile,
     buildCommandFileContent,
     buildPosixCommand,
     buildWindowsInvocation,
@@ -189,5 +190,26 @@ describe('isBundledCli（第 2 条：内置 CLI 不给登录向导）', () => {
         expect(isBundledCli('C:\\Users\\u\\AppData\\Roaming\\npm\\codebuddy.cmd')).toBe(false);
         expect(isBundledCli('/Users/u/.codebuddy-cli/bin/codebuddy')).toBe(false);
         expect(isBundledCli('C:\\custom\\codebuddy.exe')).toBe(false);
+    });
+});
+// 用户实测反馈：向导只打开窗口、不自动输入 /login，普通用户看到 401 英文仍不会操作。
+// Windows 启动器在窗口里给出中文提示，并在 3 秒后尝试自动输入 /login + 回车。
+describe('buildWindowsLoginLauncherFile（自动输入 /login）', () => {
+    it('包含标题、中文提示、3 秒后 SendKeys /login{ENTER}、完整路径命令', () => {
+        const content = buildWindowsLoginLauncherFile([
+            'C:\\Program Files\\nodejs\\node.exe',
+            'C:\\工具 & (x86)^\\cli.js',
+        ]);
+        expect(content).toContain('title BuddyBridge Login');
+        expect(content).toContain('如果 3 秒内没有自动出现 /login');
+        expect(content).toContain("SendKeys('/login{ENTER}')");
+        expect(content).toContain('"C:\\Program Files\\nodejs\\node.exe" "C:\\工具 & (x86)^\\cli.js"');
+        expect(content).toContain('\r\n');
+        expect(content).not.toContain('^&');
+    });
+
+    it('批处理里 % 需要双写，避免变量展开', () => {
+        const content = buildWindowsLoginLauncherFile(['C:\\100%\\node.exe']);
+        expect(content).toContain('C:\\100%%\\node.exe');
     });
 });
