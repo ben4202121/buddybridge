@@ -1158,3 +1158,13 @@
     color: var(--text-muted);
     min-height: 1.2em;
 }
+
+/* 模型条可点击：打开插件设置里的「默认模型」 */
+.buddybridge-model-bar-clickable {
+    cursor: pointer;
+}
+
+.buddybridge-model-bar-clickable:hover {
+    color: var(--text-accent);
+    background: var(--background-modifier-hover);
+}

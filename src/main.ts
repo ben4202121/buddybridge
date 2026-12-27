@@ -156,16 +156,28 @@ export default class BuddyBridgePlugin extends Plugin {
             let leaf = workspace.getLeavesOfType(VIEW_TYPE_CHAT)[0];
 
             if (!leaf) {
-                // 全新 Obsidian 环境下右侧边栏可能还没有 leaf，先尝试创建右侧 leaf
-                leaf = workspace.getRightLeaf(true);
-
-                if (!leaf) {
-                    // 右侧边栏也创建失败时，回退到创建普通 root leaf
-                    leaf = workspace.getLeaf(true);
+                // ensureSideLeaf（Obsidian 1.7.2+，与 minAppVersion 一致）：
+                // 以「右侧栏标签页」方式创建（split:false），避免在右侧栏里生成上下分栏、
+                // 只占右下角（用户需要手动拖到顶部）。失败再回退旧逻辑。
+                try {
+                    leaf = await workspace.ensureSideLeaf(VIEW_TYPE_CHAT, 'right', {
+                        active: true,
+                        split: false,
+                        reveal: true,
+                    });
+                } catch (e) {
+                    console.error('[BB] ensureSideLeaf 失败，回退 getRightLeaf:', e);
                 }
 
-                if (leaf) {
-                    await leaf.setViewState({ type: VIEW_TYPE_CHAT, active: true });
+                if (!leaf) {
+                    // 回退：旧版本/异常环境
+                    leaf = workspace.getRightLeaf(true);
+                    if (!leaf) {
+                        leaf = workspace.getLeaf(true);
+                    }
+                    if (leaf) {
+                        await leaf.setViewState({ type: VIEW_TYPE_CHAT, active: true });
+                    }
                 }
             }
 

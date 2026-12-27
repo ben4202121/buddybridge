@@ -40,7 +40,7 @@ const ALL_KEYS = [
     'settings.copyInstall', 'settings.copyInstallDone', 'settings.copyInstallFail', 'settings.restartHint',
     'tab.heading.connection', 'settings.pathName', 'settings.pathDesc', 'settings.pathPlaceholder',
     'settings.pathClearTooltip', 'settings.pathCleared',
-    'settings.modelName', 'settings.modelDesc', 'settings.modelAuto', 'settings.modelFree',
+    'settings.modelName', 'settings.modelOpen', 'settings.modelDesc', 'settings.modelAuto', 'settings.modelFree',
     'settings.modelRefreshBtn', 'settings.modelRefreshTooltip', 'settings.modelRefreshed',
     'settings.modelRefreshEmpty', 'settings.modelRefreshFail',
     'settings.nodeName', 'settings.nodeDesc', 'settings.autoDetect',

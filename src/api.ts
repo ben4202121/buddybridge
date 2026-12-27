@@ -647,6 +647,17 @@ export class BuddyBridgeAPI {
     /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
     onModelCatalog: ((models: ModelInfo[]) => void) | null = null;
 
+    /**
+     * 最近一次收到真实文本回复的时间（epoch ms）。
+     * 用于登录检测：能正常聊天就是登录有效的直接证据（日志格式可能随 CLI 版本变化）。
+     */
+    lastSuccessfulTurnAt = 0;
+
+    /** 收到真实文本回复时调用（chat 视图）。 */
+    markSuccessfulTurn(): void {
+        this.lastSuccessfulTurnAt = Date.now();
+    }
+
     /** 手动指定 Node.js 路径（设置项 nodePath）；留空则自动检测。 */
     setNodePath(p: string): void {
         const next = p || '';

@@ -1638,6 +1638,11 @@ var BuddyBridgeAPI = class {
     this.onPermissionRequest = null;
     /** P4：收到实时模型目录（ACP 握手/配置更新）时回调；插件据此持久化并刷新 UI。 */
     this.onModelCatalog = null;
+    /**
+     * 最近一次收到真实文本回复的时间（epoch ms）。
+     * 用于登录检测：能正常聊天就是登录有效的直接证据（日志格式可能随 CLI 版本变化）。
+     */
+    this.lastSuccessfulTurnAt = 0;
     this.timeout = timeout;
     this.scriptPath = resolveCodebuddyPath("");
   }
@@ -1652,6 +1657,10 @@ var BuddyBridgeAPI = class {
   /** 当前实际使用的 CLI 路径（含自动探测结果）；供 UI 判断 official/bundled 并给出对应引导。 */
   getCodebuddyPath() {
     return this.scriptPath;
+  }
+  /** 收到真实文本回复时调用（chat 视图）。 */
+  markSuccessfulTurn() {
+    this.lastSuccessfulTurnAt = Date.now();
   }
   /** 手动指定 Node.js 路径（设置项 nodePath）；留空则自动检测。 */
   setNodePath(p) {
@@ -2444,6 +2453,7 @@ var ZH = {
   "settings.permissionDontAsk": "dontAsk\uFF08\u81EA\u52A8\u6267\u884C\uFF09",
   "settings.permissionBypass": "bypassPermissions\uFF08\u7ED5\u8FC7\u5168\u90E8\uFF09",
   "settings.modelName": "\u9ED8\u8BA4\u6A21\u578B",
+  "settings.modelOpen": "\u70B9\u51FB\u6253\u5F00\u6A21\u578B\u8BBE\u7F6E\uFF08\u4F20\u8F93 \u2192 \u9ED8\u8BA4\u6A21\u578B\uFF09",
   "settings.modelDesc": "print \u4E0E ACP \u4F20\u8F93\u5747\u751F\u6548\uFF08print \u968F\u6BCF\u6761\u6D88\u606F\u4F20 --model\uFF1BACP \u4F18\u5148\u70ED\u5207\u6362\u3001\u5931\u8D25\u65F6\u91CD\u5EFA\u5E76\u7EED\u63A5\u4E0A\u4E0B\u6587\uFF09\u3002\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u5219\u4E0D\u4F20 --model\u3002\u5217\u8868\u4E0E\u300C\u514D\u8D39\u300D\u6807\u8BB0\u4F18\u5148\u6765\u81EA CLI \u5B9E\u65F6\u63E1\u624B\uFF08\u53EF\u70B9\u53F3\u4FA7\u5237\u65B0\uFF09\uFF0C\u672A\u83B7\u53D6\u5230\u65F6\u56DE\u9000\u672C\u5730\u7F13\u5B58\u3002",
   "settings.modelAuto": "\u8DDF\u968F CLI \u9ED8\u8BA4",
   "settings.modelFree": "\u514D\u8D39",
@@ -2660,6 +2670,7 @@ var EN = {
   "settings.permissionDontAsk": "dontAsk (auto-run all)",
   "settings.permissionBypass": "bypassPermissions (bypass all)",
   "settings.modelName": "Default model",
+  "settings.modelOpen": "Click to open model settings (Transport \u2192 Default model)",
   "settings.modelDesc": 'Applies to both print and ACP (print passes --model per message; ACP prefers a hot switch and only restarts when unsupported). "Follow CLI default" passes no --model. The list and free tags come from the live CLI handshake when available (use the refresh button); otherwise the local cache is used.',
   "settings.modelAuto": "Follow CLI default",
   "settings.modelFree": "Free",
@@ -3399,7 +3410,14 @@ function hasCliLoginTraces(homeDir = (0, import_os3.homedir)()) {
   }
   return false;
 }
-var LOGIN_EVENT_LINE = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\].*?userId changed:.*?->\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
+var LOGIN_LINE_PREFIX = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/;
+var LOGIN_MARKERS = [
+  // `userId changed:  -> <uuid>`（<init> -> <empty> 不算）
+  /userId changed:.*->\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*$/i,
+  // 实测日志里的认证成功事件：`[auth_success: ...] 认证成功`
+  /\bauth_success\b/i,
+  /认证成功|登录成功/
+];
 async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) {
   var _a;
   const logsRoot = (0, import_path3.join)(homeDir, ".codebuddy", "logs");
@@ -3425,17 +3443,20 @@ async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) 
           continue;
         const text = await (0, import_promises3.readFile)(filePath, "utf-8");
         for (const raw of text.split("\n")) {
-          const m = LOGIN_EVENT_LINE.exec(raw.trim());
-          if (!m)
+          const trimmed = raw.trim();
+          const prefix = LOGIN_LINE_PREFIX.exec(trimmed);
+          if (!prefix)
+            continue;
+          if (!LOGIN_MARKERS.some((marker) => marker.test(trimmed)))
             continue;
           const ts = new Date(
-            Number(m[1]),
-            Number(m[2]) - 1,
-            Number(m[3]),
-            Number(m[4]),
-            Number(m[5]),
-            Number(m[6]),
-            Number((_a = m[7]) != null ? _a : "0")
+            Number(prefix[1]),
+            Number(prefix[2]) - 1,
+            Number(prefix[3]),
+            Number(prefix[4]),
+            Number(prefix[5]),
+            Number(prefix[6]),
+            Number((_a = prefix[7]) != null ? _a : "0")
           ).getTime();
           if (Number.isFinite(ts) && ts >= sinceMs - 5e3)
             return true;
@@ -3779,6 +3800,8 @@ var BuddyBridgeChatView = class extends import_obsidian2.ItemView {
     this.loginBannerShownAt = null;
     /** 登录向导首次打开的本地时间：用于日志检测起点（不早于横幅时间）。 */
     this.loginGuideShownAt = null;
+    /** 当前打开的登录向导（聊天成功/检测成功时一并关闭，避免“窗口还在”）。 */
+    this.loginGuideModal = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     this.initPollTimer = null;
     /** 各会话当前流式中的 assistant 消息 id（convId → msgId）；多会话各自一条流，互不串窗。 */
@@ -3920,7 +3943,22 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     newBtn.onclick = () => this.createNewChat();
     this.attachBar = container.createDiv({ cls: "buddybridge-attach-bar buddybridge-hidden" });
     this.modelCatalog = null;
-    this.modelBar = container.createDiv({ cls: "buddybridge-model-bar" });
+    this.modelBar = container.createDiv({
+      cls: "buddybridge-model-bar buddybridge-model-bar-clickable",
+      attr: {
+        title: t("settings.modelOpen"),
+        "aria-label": t("settings.modelOpen"),
+        role: "button",
+        tabindex: "0"
+      }
+    });
+    this.modelBar.onclick = () => this.openPluginSettings();
+    this.modelBar.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this.openPluginSettings();
+      }
+    };
     this.updateModelBar();
     this.currentFileBar = container.createDiv({ cls: "buddybridge-current-file" });
     this.currentFilePath = this.getCurrentFilePath();
@@ -4064,6 +4102,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
   }
   async onClose() {
+    if (this.loginGuideModal) {
+      this.loginGuideModal.close();
+      this.loginGuideModal = null;
+    }
     this.api.onPermissionCancelled = null;
     this.api.onPermissionRequest = null;
     this.stopInitPolling();
@@ -4474,6 +4516,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
   /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
   hideInitBanner() {
     this.stopInitPolling();
+    if (this.loginGuideModal) {
+      this.loginGuideModal.close();
+      this.loginGuideModal = null;
+    }
     if (this.initBanner && this.isInitBannerVisible) {
       this.initBanner.addClass("buddybridge-hidden");
     }
@@ -4493,13 +4539,14 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     if (this.initPollTimer !== null)
       return;
     this.initPollTimer = window.setInterval(async () => {
+      var _a;
       if (!this.isInitBannerVisible) {
         this.stopInitPolling();
         return;
       }
       if (this.initBannerMode === "relogin") {
-        const since = this.loginBannerShownAt;
-        if (since !== null && await hasLoginEventSince(since)) {
+        const since = (_a = this.loginBannerShownAt) != null ? _a : Date.now();
+        if (await this.isLoginNowValid(since)) {
           this.stopInitPolling();
           this.api.disposeAcp();
           this.hideInitBanner();
@@ -4585,7 +4632,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    * - 检测成功时销毁旧 ACP 进程（长连接仍持旧凭据）。
    */
   async openLoginGuide() {
-    var _a, _b;
+    var _a, _b, _c;
     const cli = this.api.getCodebuddyPath();
     if (isBundledCli(cli)) {
       this.showInitBanner();
@@ -4594,20 +4641,27 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     }
     const nodePath = (((_a = this.pluginSettings) == null ? void 0 : _a.nodePath) || findNodeExecutable() || "").trim();
     const launch = buildCliLaunchCommand(cli, nodePath);
+    const currentSince = (_b = this.loginBannerShownAt) != null ? _b : Date.now();
+    if (await this.isLoginNowValid(currentSince)) {
+      this.api.disposeAcp();
+      this.hideInitBanner();
+      new import_obsidian2.Notice(t("init.reloginDetected"));
+      return;
+    }
     let overrides = [];
     try {
       overrides = findLoginEnvOverrides(this.currentEnv(), await readCliSettings());
     } catch (e) {
     }
     this.loginGuideShownAt = Date.now();
-    new LoginGuideModal(this.app, {
-      commandDisplay: (_b = launch == null ? void 0 : launch.display) != null ? _b : fallbackLaunchDisplay(cli),
+    const modal = new LoginGuideModal(this.app, {
+      commandDisplay: (_c = launch == null ? void 0 : launch.display) != null ? _c : fallbackLaunchDisplay(cli),
       authEnvOverrides: overrides,
       onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
       onDetect: async () => {
         var _a2, _b2;
         const since = (_b2 = (_a2 = this.loginBannerShownAt) != null ? _a2 : this.loginGuideShownAt) != null ? _b2 : Date.now();
-        const ok = await hasLoginEventSince(since);
+        const ok = await this.isLoginNowValid(since);
         if (ok) {
           this.api.disposeAcp();
           this.hideInitBanner();
@@ -4615,7 +4669,22 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         return ok;
       },
       onCopy: (text) => this.copyToClipboard(text)
-    }).open();
+    });
+    this.loginGuideModal = modal;
+    modal.open();
+  }
+  /**
+   * 登录是否已经有效（登录检测的单一真源）：
+   * - 最近一次真实聊天成功（lastSuccessfulTurnAt，60 秒内或晚于 since）= 登录有效；
+   * - 或 since 之后出现登录日志（userId changed / auth_success 等）。
+   * 避免只依赖日志格式：CLI 版本/日志路径变化时，能聊天就是最强证据。
+   */
+  async isLoginNowValid(since) {
+    const last = this.api.lastSuccessfulTurnAt;
+    if (last > 0 && (last >= since || Date.now() - last <= 6e4)) {
+      return true;
+    }
+    return hasLoginEventSince(since);
   }
   /**
    * 用系统终端打开 CLI（第 3/4 条）：
@@ -4823,7 +4892,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     var _a;
     if (this.initBannerMode === "relogin") {
       const since = (_a = this.loginBannerShownAt) != null ? _a : Date.now();
-      if (await hasLoginEventSince(since)) {
+      if (await this.isLoginNowValid(since)) {
         this.api.disposeAcp();
         this.hideInitBanner();
         new import_obsidian2.Notice(t("init.reloginDetected"));
@@ -5211,7 +5280,10 @@ ${base}` : base);
             this.manager.setSessionId(convId, chunk.acpSessionId);
           }
         } else if (chunk.type === "text") {
-          this.hideInitBanner();
+          if (chunk.content.trim()) {
+            this.api.markSuccessfulTurn();
+            this.hideInitBanner();
+          }
           textContent += chunk.content;
           this.manager.updateMessage(convId, aiMsg.id, textContent, true);
           if (isActive && bubble) {
@@ -6192,12 +6264,23 @@ var BuddyBridgePlugin = class extends import_obsidian5.Plugin {
       const { workspace } = this.app;
       let leaf = workspace.getLeavesOfType(VIEW_TYPE_CHAT)[0];
       if (!leaf) {
-        leaf = workspace.getRightLeaf(true);
-        if (!leaf) {
-          leaf = workspace.getLeaf(true);
+        try {
+          leaf = await workspace.ensureSideLeaf(VIEW_TYPE_CHAT, "right", {
+            active: true,
+            split: false,
+            reveal: true
+          });
+        } catch (e) {
+          console.error("[BB] ensureSideLeaf \u5931\u8D25\uFF0C\u56DE\u9000 getRightLeaf:", e);
         }
-        if (leaf) {
-          await leaf.setViewState({ type: VIEW_TYPE_CHAT, active: true });
+        if (!leaf) {
+          leaf = workspace.getRightLeaf(true);
+          if (!leaf) {
+            leaf = workspace.getLeaf(true);
+          }
+          if (leaf) {
+            await leaf.setViewState({ type: VIEW_TYPE_CHAT, active: true });
+          }
         }
       }
       if (leaf) {

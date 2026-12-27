@@ -171,3 +171,25 @@ describe('hasLoginEventSince（登录成功日志检测）', () => {
         await expect(hasLoginEventSince(Date.now() - 60_000, join(dir, 'missing'))).resolves.toBe(false);
     });
 });
+
+describe('hasLoginEventSince：多版本登录标记', () => {
+    let dir: string;
+    function dayName(d: Date): string {
+        const p = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+    function stamp(d: Date): string {
+        const p = (n: number) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+    }
+    beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bb-login-mark-')); });
+    afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+    it('识别 auth_success / 认证成功 行（Windows/其他 CLI 版本可能没有 userId changed）', async () => {
+        const ts = new Date(Date.now() - 30_000);
+        const dayDir = join(dir, '.codebuddy', 'logs', dayName(ts));
+        mkdirSync(dayDir, { recursive: true });
+        writeFileSync(join(dayDir, 'proj__test.log'), `[${stamp(ts)}] [Info] [AuthenticationSessionListener] [auth_success: user] 认证成功\n`, 'utf-8');
+        await expect(hasLoginEventSince(Date.now() - 60_000, dir)).resolves.toBe(true);
+    });
+});

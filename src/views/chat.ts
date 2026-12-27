@@ -93,6 +93,8 @@ export class BuddyBridgeChatView extends ItemView {
     private initRetestBtn!: HTMLButtonElement;
     /** 登录向导首次打开的本地时间：用于日志检测起点（不早于横幅时间）。 */
     private loginGuideShownAt: number | null = null;
+    /** 当前打开的登录向导（聊天成功/检测成功时一并关闭，避免“窗口还在”）。 */
+    private loginGuideModal: LoginGuideModal | null = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     private initPollTimer: number | null = null;
     private commandDropdown!: HTMLElement | null;
@@ -251,9 +253,25 @@ export class BuddyBridgeChatView extends ItemView {
         // P2.4 附加文件 chip 条（当前会话；renderAttachBar 按需显示/隐藏）
         this.attachBar = container.createDiv({ cls: 'buddybridge-attach-bar buddybridge-hidden' });
 
-        // 当前模型指示器（v2.6.0）：从 --model 参数读，不靠模型自报
+        // 当前模型指示器（v2.6.0）：从 --model 参数读，不靠模型自报。
+        // 点击 = 打开插件设置里的「默认模型」（前端不做切换，只提供入口）。
         this.modelCatalog = null;
-        this.modelBar = container.createDiv({ cls: 'buddybridge-model-bar' });
+        this.modelBar = container.createDiv({
+            cls: 'buddybridge-model-bar buddybridge-model-bar-clickable',
+            attr: {
+                title: t('settings.modelOpen'),
+                'aria-label': t('settings.modelOpen'),
+                role: 'button',
+                tabindex: '0',
+            },
+        });
+        this.modelBar.onclick = () => this.openPluginSettings();
+        this.modelBar.onkeydown = (e: KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                this.openPluginSettings();
+            }
+        };
         this.updateModelBar();
 
         // 当前文件指示器
@@ -439,6 +457,10 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     async onClose() {
+        if (this.loginGuideModal) {
+            this.loginGuideModal.close();
+            this.loginGuideModal = null;
+        }
         this.api.onPermissionCancelled = null;
         // P3a：审批通道由 UI 持有；关闭面板时一并注销（P3b 会在这里清理卡片状态）
         this.api.onPermissionRequest = null;
@@ -907,6 +929,11 @@ export class BuddyBridgeChatView extends ItemView {
     /** 收起引导条（幂等）。CLI 真正就绪（收到真实文本回复）时自动触发。 */
     private hideInitBanner(): void {
         this.stopInitPolling();
+        // 登录向导同时关闭：用户能正常聊天/检测成功时，不能再留一个“重新登录”窗口
+        if (this.loginGuideModal) {
+            this.loginGuideModal.close();
+            this.loginGuideModal = null;
+        }
         // 只以 DOM 状态为准：即使布尔/引用漂移，只要元素还在，就把它真正隐藏。
         if (this.initBanner && this.isInitBannerVisible) {
             this.initBanner.addClass('buddybridge-hidden');
@@ -933,8 +960,8 @@ export class BuddyBridgeChatView extends ItemView {
                 return;
             }
             if (this.initBannerMode === 'relogin') {
-                const since = this.loginBannerShownAt;
-                if (since !== null && await hasLoginEventSince(since)) {
+                const since = this.loginBannerShownAt ?? Date.now();
+                if (await this.isLoginNowValid(since)) {
                     this.stopInitPolling();
                     // 已存活的 ACP 常驻进程仍持有旧登录态：销毁，让下一条消息用新凭据重连
                     // （print 模式每条消息新起进程，无需处理）。
@@ -1037,19 +1064,29 @@ export class BuddyBridgeChatView extends ItemView {
         }
         const nodePath = (this.pluginSettings?.nodePath || findNodeExecutable() || '').trim();
         const launch = buildCliLaunchCommand(cli, nodePath);
+
+        // 已经能正常聊天 → 登录有效，不需要再向导（修复「已登录但点向导仍提示未检测到」）
+        const currentSince = this.loginBannerShownAt ?? Date.now();
+        if (await this.isLoginNowValid(currentSince)) {
+            this.api.disposeAcp();
+            this.hideInitBanner();
+            new Notice(t('init.reloginDetected'));
+            return;
+        }
+
         let overrides: string[] = [];
         try {
             overrides = findLoginEnvOverrides(this.currentEnv(), await readCliSettings());
         } catch { /* 读配置失败不阻塞向导 */ }
 
         this.loginGuideShownAt = Date.now();
-        new LoginGuideModal(this.app, {
+        const modal = new LoginGuideModal(this.app, {
             commandDisplay: launch?.display ?? fallbackLaunchDisplay(cli),
             authEnvOverrides: overrides,
             onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
             onDetect: async () => {
                 const since = this.loginBannerShownAt ?? this.loginGuideShownAt ?? Date.now();
-                const ok = await hasLoginEventSince(since);
+                const ok = await this.isLoginNowValid(since);
                 if (ok) {
                     // 第 6 条：旧 ACP 进程可能仍持旧凭据，销毁后下一条消息用新凭据重连
                     this.api.disposeAcp();
@@ -1058,7 +1095,23 @@ export class BuddyBridgeChatView extends ItemView {
                 return ok;
             },
             onCopy: (text) => this.copyToClipboard(text),
-        }).open();
+        });
+        this.loginGuideModal = modal;
+        modal.open();
+    }
+
+    /**
+     * 登录是否已经有效（登录检测的单一真源）：
+     * - 最近一次真实聊天成功（lastSuccessfulTurnAt，60 秒内或晚于 since）= 登录有效；
+     * - 或 since 之后出现登录日志（userId changed / auth_success 等）。
+     * 避免只依赖日志格式：CLI 版本/日志路径变化时，能聊天就是最强证据。
+     */
+    private async isLoginNowValid(since: number): Promise<boolean> {
+        const last = this.api.lastSuccessfulTurnAt;
+        if (last > 0 && (last >= since || Date.now() - last <= 60_000)) {
+            return true;
+        }
+        return hasLoginEventSince(since);
     }
 
     /**
@@ -1273,10 +1326,9 @@ export class BuddyBridgeChatView extends ItemView {
      */
     private async retestInit(): Promise<void> {
         if (this.initBannerMode === 'relogin') {
-            // 登录失效后 ~/.codebuddy 的登录痕迹仍在，isInitReady() 会误报「已就绪」；
-            // 真实信号是 CLI 登录成功后写入日志的 `userId changed`（只读日志，不读 token）。
+            // 登录有效性单一真源：最近聊天成功 or since 之后的登录日志（不只看日志格式）
             const since = this.loginBannerShownAt ?? Date.now();
-            if (await hasLoginEventSince(since)) {
+            if (await this.isLoginNowValid(since)) {
                 // 旧 ACP 进程的凭据不会自动刷新：销毁后下一条消息重连
                 this.api.disposeAcp();
                 this.hideInitBanner();
@@ -1720,8 +1772,11 @@ export class BuddyBridgeChatView extends ItemView {
                         this.manager.setSessionId(convId, chunk.acpSessionId);
                     }
                 } else if (chunk.type === 'text') {
-                    // 收到真实文本回复 = CLI 已就绪的强信号 → 自动收起「配置 CodeBuddy CLI」引导条
-                    this.hideInitBanner();
+                    // 收到真实文本回复 = CLI 已就绪/登录有效的强信号 → 收起引导条/登录向导
+                    if (chunk.content.trim()) {
+                        this.api.markSuccessfulTurn();
+                        this.hideInitBanner();
+                    }
                     textContent += chunk.content;
                     this.manager.updateMessage(convId, aiMsg.id, textContent, true);
                     if (isActive && bubble) {

@@ -147,7 +147,16 @@ export function hasCliLoginTraces(homeDir: string = homedir()): boolean {
  *   `[2026/11/26 22:12:19.961] [Info] ... userId changed:  -> <uuid>`
  * `<init> -> <empty>` 这类不是有效登录，UUID 校验会排除。
  */
-const LOGIN_EVENT_LINE = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\].*?userId changed:.*?->\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
+const LOGIN_LINE_PREFIX = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/;
+
+/** 不同 CLI 版本/平台的登录成功标记（只读日志，不读 token）。 */
+const LOGIN_MARKERS: RegExp[] = [
+    // `userId changed:  -> <uuid>`（<init> -> <empty> 不算）
+    /userId changed:.*->\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*$/i,
+    // 实测日志里的认证成功事件：`[auth_success: ...] 认证成功`
+    /\bauth_success\b/i,
+    /认证成功|登录成功/,
+];
 
 /**
  * sinceMs 之后是否出现过「登录成功」的日志记录（只读日志，不读/不碰 token）。
@@ -186,16 +195,18 @@ export async function hasLoginEventSince(
                 if (st.mtimeMs < sinceMs - 5 * 60_000) continue;
                 const text = await readFile(filePath, 'utf-8');
                 for (const raw of text.split('\n')) {
-                    const m = LOGIN_EVENT_LINE.exec(raw.trim());
-                    if (!m) continue;
+                    const trimmed = raw.trim();
+                    const prefix = LOGIN_LINE_PREFIX.exec(trimmed);
+                    if (!prefix) continue;
+                    if (!LOGIN_MARKERS.some((marker) => marker.test(trimmed))) continue;
                     const ts = new Date(
-                        Number(m[1]),
-                        Number(m[2]) - 1,
-                        Number(m[3]),
-                        Number(m[4]),
-                        Number(m[5]),
-                        Number(m[6]),
-                        Number(m[7] ?? '0'),
+                        Number(prefix[1]),
+                        Number(prefix[2]) - 1,
+                        Number(prefix[3]),
+                        Number(prefix[4]),
+                        Number(prefix[5]),
+                        Number(prefix[6]),
+                        Number(prefix[7] ?? '0'),
                     ).getTime();
                     // 5 秒容差：日志时间戳与插件时钟可能有毫秒级偏差
                     if (Number.isFinite(ts) && ts >= sinceMs - 5_000) return true;
