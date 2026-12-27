@@ -729,3 +729,43 @@ describe('AcpSessionManager P3a 审批通道', () => {
         }
     });
 });
+
+describe('AcpSessionManager 旧会话加载超时（跨知识库/失效 session）', () => {
+    it('session/load 无响应 → 短超时后回退 session/new，不卡整轮', async () => {
+        const { server, spawnMock } = createFakeAcp({
+            onRequest: (req, respond) => {
+                switch (req.method) {
+                    case 'initialize':
+                        respond({ protocolVersion: 1 });
+                        return;
+                    case 'session/new':
+                        respond({ sessionId: 'acp-fresh' });
+                        return;
+                    case 'session/prompt':
+                        respond({ stopReason: 'end_turn' });
+                        return;
+                    // session/load：故意不响应（模拟旧会话属于其他知识库/已失效）
+                }
+            },
+        });
+        const manager = new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+            sessionLoadTimeoutMs: 50,
+        });
+        try {
+            const chunks = await drain(manager.sendMessage(
+                '11111111-1111-4111-8111-111111111111',
+                'hi',
+                '/v',
+            ));
+            expect(chunks.some((c) => c.type === 'done')).toBe(true);
+            expect(spawnMock.mock.calls.length).toBe(1); // 同一进程内回退，不重启
+            expect(server.requests.some((r) => r.method === 'session/new')).toBe(true);
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+});

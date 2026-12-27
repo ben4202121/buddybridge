@@ -758,6 +758,7 @@ function mapAcpEvent(update) {
 
 // src/acp/manager.ts
 var IDLE_TIMEOUT_MS = 10 * 60 * 1e3;
+var SESSION_LOAD_TIMEOUT_MS = 8e3;
 var AcpSessionManager = class {
   constructor(options) {
     this.handles = /* @__PURE__ */ new Map();
@@ -1003,7 +1004,7 @@ var AcpSessionManager = class {
     const isUuid = /^[0-9a-fA-F-]{36}$/.test(key);
     if (isUuid) {
       try {
-        const loaded = await conn.request("session/load", { sessionId: key, cwd: vaultPath != null ? vaultPath : "", mcpServers: [] });
+        const loaded = await conn.request("session/load", { sessionId: key, cwd: vaultPath != null ? vaultPath : "", mcpServers: [] }, this.sessionLoadTimeout());
         handle.acpUuid = key;
         this.notifyModelCatalog(extractModelCatalogFromSession(loaded));
         return handle;
@@ -1047,7 +1048,7 @@ var AcpSessionManager = class {
     await handle.conn.start();
     if (handle.acpUuid) {
       try {
-        await handle.conn.request("session/load", { sessionId: handle.acpUuid, cwd: (_a = handle.cwd) != null ? _a : "", mcpServers: [] });
+        await handle.conn.request("session/load", { sessionId: handle.acpUuid, cwd: (_a = handle.cwd) != null ? _a : "", mcpServers: [] }, this.sessionLoadTimeout());
       } catch (e) {
         const res = await handle.conn.request("session/new", { cwd: (_b = handle.cwd) != null ? _b : "", mcpServers: [] });
         const fresh = (_c = getString(isObject(res) ? res : {}, "sessionId")) != null ? _c : "";
@@ -1067,6 +1068,12 @@ var AcpSessionManager = class {
     };
     handle.conn = this.newConnection(handle);
     return handle;
+  }
+  /** session/load 使用的超时：配置值/默认 8s，且不超过轮级 timeout（测试用小 timeout 也能快速回退）。 */
+  sessionLoadTimeout() {
+    var _a;
+    const configured = (_a = this.options.sessionLoadTimeoutMs) != null ? _a : SESSION_LOAD_TIMEOUT_MS;
+    return Math.min(configured, this.options.timeoutMs);
   }
   /** 每个进程绑定自己的 handle：事件/退出直接路由到该 handle，不做 cwd 匹配。 */
   newConnection(handle) {
@@ -2343,7 +2350,7 @@ var ZH = {
   "error.retryAria": "\u91CD\u8BD5\u4E0A\u6B21\u53D1\u9001",
   "error.hintPath": "\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u6B63\u786E\u7684 CodeBuddy \u8DEF\u5F84\uFF0C\u6216\u786E\u8BA4\u5DF2\u5B89\u88C5 WorkBuddy \u684C\u9762\u7248\u3002",
   "error.hintNode": "\u8BF7\u786E\u8BA4 Node.js \u5DF2\u6B63\u786E\u5B89\u88C5\uFF0C\u6216\u8FD0\u884C\u73AF\u5883\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u3002",
-  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u957F\u65F6\u95F4\u672A\u4F7F\u7528 CodeBuddy\uFF0C\u767B\u5F55\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u91CD\u65B0\u767B\u5F55\u540E\u91CD\u8BD5\u3002",
+  "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u521A\u5207\u6362\u8FC7\u77E5\u8BC6\u5E93\u6216\u957F\u65F6\u95F4\u672A\u4F7F\u7528\uFF0C\u65E7\u4F1A\u8BDD\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u53EF\u70B9\u300C\u91CD\u8BD5\u300D\u6216\u65B0\u5EFA\u5BF9\u8BDD\uFF1B\u4ECD\u5931\u8D25\u518D\u68C0\u67E5\u767B\u5F55\u3002",
   "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\uFF0C\u6309 3 \u6B65\u5B8C\u6210\uFF08\u7EA6 1 \u5206\u949F\uFF09\u3002",
   "error.hintSubscription": "\u8FD9\u662F\u6A21\u578B\u670D\u52A1\u8BA2\u9605\u95EE\u9898\uFF08\u5982 Volcengine CodingPlan \u5DF2\u8FC7\u671F/\u65E0\u6548\uFF09\uFF0C\u4E0D\u662F CodeBuddy CLI \u767B\u5F55\u95EE\u9898\u3002\u70B9\u300C\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875\u300D\u7EED\u8BA2\uFF1B\u4E0D\u60F3\u7EED\u8BA2\u7684\u8BDD\uFF0C\u5230 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u9ED8\u8BA4\u6A21\u578B \u2192 \u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u6362\u4E00\u4E2A\u53EF\u7528\u7684\u5B98\u65B9\u6A21\u578B\uFF08\u5E26\u300C\u514D\u8D39\u300D\u6807\u8BB0\uFF09\u6216\u9009\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u3002",
   "error.openSubscription": "\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875",
@@ -2415,6 +2422,7 @@ var ZH = {
   // 通知
   "notice.convFull": "\u5BF9\u8BDD\u5DF2\u6EE1\uFF08\u6700\u591A {max} \u4E2A\uFF09\uFF0C\u8BF7\u5148\u5220\u9664\u65E7\u5BF9\u8BDD\u518D\u65B0\u5EFA",
   "notice.requestFail": "\u8BF7\u6C42\u5931\u8D25: {msg}",
+  "notice.sessionResetTimeout": "\u8BE5\u4F1A\u8BDD\u8D85\u65F6\u4E14\u6CA1\u6709\u4EFB\u4F55\u8F93\u51FA\uFF08\u5E38\u89C1\u4E8E\u65E7\u4F1A\u8BDD\u6765\u81EA\u5176\u4ED6\u77E5\u8BC6\u5E93/\u5DF2\u5931\u6548\uFF09\u3002\u5DF2\u81EA\u52A8\u91CD\u7F6E\u4F1A\u8BDD\u5E76\u4FDD\u7559\u8FD1\u671F\u5BF9\u8BDD\uFF0C\u8BF7\u91CD\u8BD5\u3002",
   "notice.gatewayEmpty": "\u4E0A\u6E38\u7F51\u5173\u65E0\u8F93\u51FA\uFF08Empty stream\uFF09\uFF0C\u5DF2\u91CD\u7F6E\u4F1A\u8BDD\uFF0C\u8BF7\u91CD\u8BD5",
   "notice.permissionDenied": "\u5DE5\u5177\u300C{name}\u300D\u9700\u8981\u5BA1\u6279\uFF0C\u5F53\u524D\u7248\u672C\u5C1A\u672A\u63D0\u4F9B\u4EA4\u4E92\u5BA1\u6279\uFF0C\u5DF2\u81EA\u52A8\u62D2\u7EDD\u3002\u53EF\u5728\u8BBE\u7F6E\u91CC\u6539\u6743\u9650\u6A21\u5F0F\uFF08acceptEdits / bypassPermissions\uFF09\u3002",
   // 队列
@@ -2566,7 +2574,7 @@ var EN = {
   "error.retryAria": "Retry last send",
   "error.hintPath": "Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.",
   "error.hintNode": "Confirm Node.js is installed correctly, or run the environment setup prompt.",
-  "error.hintTimeout": "Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired \u2014 open the \u201CLogin guide\u201D at the top of the chat panel, sign in, then retry.",
+  "error.hintTimeout": "Request timed out, please retry. If you just switched vaults or have not used CodeBuddy for a long time, the old session may be stale \u2014 retry or start a new conversation; if it keeps failing, check the login.",
   "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open the \u201CLogin guide\u201D at the top of the chat panel and follow the 3 steps (about 1 minute).",
   "error.hintSubscription": "This is a model-service subscription issue (e.g. Volcengine CodingPlan expired/invalid), not a CodeBuddy CLI login issue. Click \u201COpen subscription page\u201D to renew; if you do not want to renew, go to Settings \u2192 BuddyBridge \u2192 Default model \u2192 Refresh models and pick an available official model (with the \u201CFree\u201D tag) or \u201CFollow CLI default\u201D.",
   "error.openSubscription": "Open subscription page",
@@ -2636,6 +2644,7 @@ var EN = {
   "role.assistant": "Assistant",
   "notice.convFull": "Conversation limit reached (max {max}), delete an old conversation first",
   "notice.requestFail": "Request failed: {msg}",
+  "notice.sessionResetTimeout": "This conversation timed out with no output (often an old session from another vault or an expired session). The session was reset and recent context kept \u2014 please retry.",
   "notice.gatewayEmpty": "Gateway returned empty stream, session has been reset, please retry",
   "notice.permissionDenied": "Tool \u201C{name}\u201D needs approval. Interactive approval is not available yet, so it was auto-rejected. Change the permission mode in settings (acceptEdits / bypassPermissions) if needed.",
   "queue.delete": "Remove this item",
@@ -3083,6 +3092,11 @@ function isGatewayEmptyStream(text, thinkingLen = 0, partsLen = 0) {
   if (!t2)
     return false;
   return /^empty\s*stream\b|^placeholder\s*chunks\b|upstream\s*gateway\s*sent\s*only/i.test(t2);
+}
+function isTimeoutFailureMessage(text) {
+  if (!text)
+    return false;
+  return /请求超时|连续\s*\d+\s*秒无响应|request timed out|timed out after/i.test(text);
 }
 
 // src/chat/service-errors.ts
@@ -5319,6 +5333,12 @@ ${base}` : base);
         }
       }
       if (streamingError) {
+        const noOutput = !textContent && !thinkingContent && parts.length === 0;
+        if (noOutput && isTimeoutFailureMessage(streamingError)) {
+          this.manager.setSessionId(convId, this.api.generateId());
+          this.preserveRecentContext(convId);
+          new import_obsidian2.Notice(t("notice.sessionResetTimeout"));
+        }
         this.manager.updateMessage(convId, aiMsg.id, `${t("msg.errorPrefix")}${streamingError}`);
         this.manager.updateMessageParts(convId, aiMsg.id, void 0, true);
       } else {

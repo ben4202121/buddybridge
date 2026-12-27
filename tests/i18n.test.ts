@@ -28,7 +28,7 @@ const ALL_KEYS = [
     'loginGuide.detected', 'loginGuide.notDetected', 'loginGuide.waiting', 'loginGuide.openFailWin',
     'loginGuide.openFailMac', 'loginGuide.openFailLinux',
     'msg.stopped', 'msg.noResponse', 'msg.errorPrefix', 'role.user', 'role.assistant',
-    'notice.convFull', 'notice.requestFail', 'notice.gatewayEmpty', 'notice.permissionDenied',
+    'notice.convFull', 'notice.requestFail', 'notice.gatewayEmpty', 'notice.permissionDenied', 'notice.sessionResetTimeout',
     'queue.delete',
     'usage.label',
     'marker.currentNote', 'marker.noNote', 'marker.vault', 'marker.forkTranscript', 'marker.sessionReset', 'marker.skill', 'marker.attachedCount',

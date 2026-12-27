@@ -1,4 +1,4 @@
-import { isGatewayEmptyStream } from '../src/chat/failure';
+import { isGatewayEmptyStream, isTimeoutFailureMessage } from '../src/chat/failure';
 
 describe('isGatewayEmptyStream', () => {
     it('detects the actual Empty stream gateway failure text', () => {
@@ -28,5 +28,21 @@ describe('isGatewayEmptyStream', () => {
     it('rejects a normal reply that merely mentions the phrase mid-sentence', () => {
         expect(isGatewayEmptyStream('I fixed the empty stream issue in your code.')).toBe(false);
         expect(isGatewayEmptyStream('说明：upstream gateway 只在超时时回占位 chunk，请稍后重试。')).toBe(false);
+    });
+});
+
+describe('isTimeoutFailureMessage（整轮零输出 + 超时 → 旧会话可能失效）', () => {
+    it.each([
+        ['print/ACP 中文', '请求超时（连续 60 秒无响应），请检查 CodeBuddy CLI 是否正常运行或尝试重试'],
+        ['英文', 'request timed out'],
+        ['英文 2', 'timed out after 60s'],
+    ])('识别 %s', (_label, text) => {
+        expect(isTimeoutFailureMessage(text)).toBe(true);
+    });
+
+    it('无关错误 → false', () => {
+        expect(isTimeoutFailureMessage('command not found')).toBe(false);
+        expect(isTimeoutFailureMessage('')).toBe(false);
+        expect(isTimeoutFailureMessage(null)).toBe(false);
     });
 });

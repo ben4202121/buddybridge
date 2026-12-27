@@ -13,7 +13,7 @@ import { buildLlmWikiInjection } from '../llm-wiki';
 import { t, tF } from '../i18n';
 import { getModelCatalog, normalizeModelCatalog, modelDisplayName, type ModelInfo } from '../models';
 import { SendQueue, type QueueItem } from '../chat/queue';
-import { isGatewayEmptyStream } from '../chat/failure';
+import { isGatewayEmptyStream, isTimeoutFailureMessage } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
 import { isSubscriptionFailureMessage, safeSubscriptionUrl } from '../chat/service-errors';
 import { isModelSwitchRecommendedMessage, isThirdPartyModelConfigMessage, isModelBusyMessage } from '../chat/model-errors';
@@ -1792,6 +1792,15 @@ export class BuddyBridgeChatView extends ItemView {
             }
 
             if (streamingError) {
+                // 整轮零输出 + 超时：大概率是旧会话 sessionId 来自其他知识库/已失效
+                // （新对话正常、旧对话一直卡 60 秒）。滚动到新 session 并保留近期上下文，
+                // 让“重试”不再继续卡死在同一个失效会话上。
+                const noOutput = !textContent && !thinkingContent && parts.length === 0;
+                if (noOutput && isTimeoutFailureMessage(streamingError)) {
+                    this.manager.setSessionId(convId, this.api.generateId());
+                    this.preserveRecentContext(convId);
+                    new Notice(t('notice.sessionResetTimeout'));
+                }
                 // P0.3/P0.5：错误卡直接写入内容，并清空可能残留的 parts
                 this.manager.updateMessage(convId, aiMsg.id, `${t('msg.errorPrefix')}${streamingError}`);
                 this.manager.updateMessageParts(convId, aiMsg.id, undefined, true);

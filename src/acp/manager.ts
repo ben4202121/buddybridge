@@ -18,6 +18,12 @@ import { getErrorMessage, getString, isObject } from '../types';
 /** 空闲回收阈值（无活跃 prompt 后多久 kill 进程） */
 export const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+/**
+ * session/load 超时：旧会话可能属于其他知识库/已失效，加载会一直无响应。
+ * 用短超时尽快回退 session/new，而不是让用户干等整轮 60 秒。
+ */
+export const SESSION_LOAD_TIMEOUT_MS = 8_000;
+
 interface AcpHandle {
     /** ACP 会话真实 UUID（session/new 返回；重启后用 session/load 续接） */
     acpUuid: string;
@@ -55,6 +61,8 @@ export interface AcpSessionManagerOptions {
     onPermissionRequest?: (request: AcpPermissionRequest, respond: AcpPermissionResponder) => void;
     /** P3a：审批应答超时（毫秒，默认见 transport.PERMISSION_TIMEOUT_MS） */
     permissionTimeoutMs?: number;
+    /** session/load 超时（毫秒，默认 SESSION_LOAD_TIMEOUT_MS；测试可缩短） */
+    sessionLoadTimeoutMs?: number;
     /** P4：收到实时模型目录（session/new 或 config_option_update）时回调 */
     onModelCatalog?: (models: ModelInfo[]) => void;
 }
@@ -332,7 +340,7 @@ export class AcpSessionManager {
         const isUuid = /^[0-9a-fA-F-]{36}$/.test(key);
         if (isUuid) {
             try {
-                const loaded = await conn.request('session/load', { sessionId: key, cwd: vaultPath ?? '', mcpServers: [] });
+                const loaded = await conn.request('session/load', { sessionId: key, cwd: vaultPath ?? '', mcpServers: [] }, this.sessionLoadTimeout());
                 handle.acpUuid = key;
                 this.notifyModelCatalog(extractModelCatalogFromSession(loaded));
                 return handle;
@@ -383,7 +391,7 @@ export class AcpSessionManager {
         // 有已知 acpUuid → session/load 续上下文；失败则新开
         if (handle.acpUuid) {
             try {
-                await handle.conn.request('session/load', { sessionId: handle.acpUuid, cwd: handle.cwd ?? '', mcpServers: [] });
+                await handle.conn.request('session/load', { sessionId: handle.acpUuid, cwd: handle.cwd ?? '', mcpServers: [] }, this.sessionLoadTimeout());
             } catch {
                 const res = await handle.conn.request('session/new', { cwd: handle.cwd ?? '', mcpServers: [] });
                 const fresh = getString(isObject(res) ? res : {}, 'sessionId') ?? '';
@@ -404,6 +412,12 @@ export class AcpSessionManager {
         };
         handle.conn = this.newConnection(handle);
         return handle;
+    }
+
+    /** session/load 使用的超时：配置值/默认 8s，且不超过轮级 timeout（测试用小 timeout 也能快速回退）。 */
+    private sessionLoadTimeout(): number {
+        const configured = this.options.sessionLoadTimeoutMs ?? SESSION_LOAD_TIMEOUT_MS;
+        return Math.min(configured, this.options.timeoutMs);
     }
 
     /** 每个进程绑定自己的 handle：事件/退出直接路由到该 handle，不做 cwd 匹配。 */

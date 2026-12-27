@@ -112,7 +112,7 @@ const ZH: Record<string, string> = {
     'error.retryAria': '重试上次发送',
     'error.hintPath': '请在设置中指定正确的 CodeBuddy 路径，或确认已安装 WorkBuddy 桌面版。',
     'error.hintNode': '请确认 Node.js 已正确安装，或运行环境初始化提示词。',
-    'error.hintTimeout': '请求超时，请重试。若长时间未使用 CodeBuddy，登录可能已失效——点聊天面板顶部的「打开登录向导」重新登录后重试。',
+    'error.hintTimeout': '请求超时，请重试。若刚切换过知识库或长时间未使用，旧会话可能已失效——可点「重试」或新建对话；仍失败再检查登录。',
     'error.hintRelogin': 'CodeBuddy CLI 登录已失效（长时间未使用会过期）。点聊天面板顶部的「打开登录向导」，按 3 步完成（约 1 分钟）。',
     'error.hintSubscription': '这是模型服务订阅问题（如 Volcengine CodingPlan 已过期/无效），不是 CodeBuddy CLI 登录问题。点「打开订阅管理页」续订；不想续订的话，到 设置 → BuddyBridge → 默认模型 → 刷新模型列表，换一个可用的官方模型（带「免费」标记）或选「跟随 CLI 默认」。',
     'error.openSubscription': '打开订阅管理页',
@@ -188,6 +188,7 @@ const ZH: Record<string, string> = {
     // 通知
     'notice.convFull': '对话已满（最多 {max} 个），请先删除旧对话再新建',
     'notice.requestFail': '请求失败: {msg}',
+    'notice.sessionResetTimeout': '该会话超时且没有任何输出（常见于旧会话来自其他知识库/已失效）。已自动重置会话并保留近期对话，请重试。',
     'notice.gatewayEmpty': '上游网关无输出（Empty stream），已重置会话，请重试',
     'notice.permissionDenied': '工具「{name}」需要审批，当前版本尚未提供交互审批，已自动拒绝。可在设置里改权限模式（acceptEdits / bypassPermissions）。',
 
@@ -352,7 +353,7 @@ const EN: Record<string, string> = {
     'error.retryAria': 'Retry last send',
     'error.hintPath': 'Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.',
     'error.hintNode': 'Confirm Node.js is installed correctly, or run the environment setup prompt.',
-    'error.hintTimeout': 'Request timed out, please retry. If you have not used CodeBuddy for a long time, the CLI login may have expired — open the “Login guide” at the top of the chat panel, sign in, then retry.',
+    'error.hintTimeout': 'Request timed out, please retry. If you just switched vaults or have not used CodeBuddy for a long time, the old session may be stale — retry or start a new conversation; if it keeps failing, check the login.',
     'error.hintRelogin': 'The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open the “Login guide” at the top of the chat panel and follow the 3 steps (about 1 minute).',
     'error.hintSubscription': 'This is a model-service subscription issue (e.g. Volcengine CodingPlan expired/invalid), not a CodeBuddy CLI login issue. Click “Open subscription page” to renew; if you do not want to renew, go to Settings → BuddyBridge → Default model → Refresh models and pick an available official model (with the “Free” tag) or “Follow CLI default”.',
     'error.openSubscription': 'Open subscription page',
@@ -426,6 +427,7 @@ const EN: Record<string, string> = {
 
     'notice.convFull': 'Conversation limit reached (max {max}), delete an old conversation first',
     'notice.requestFail': 'Request failed: {msg}',
+    'notice.sessionResetTimeout': 'This conversation timed out with no output (often an old session from another vault or an expired session). The session was reset and recent context kept — please retry.',
     'notice.gatewayEmpty': 'Gateway returned empty stream, session has been reset, please retry',
     'notice.permissionDenied': 'Tool “{name}” needs approval. Interactive approval is not available yet, so it was auto-rejected. Change the permission mode in settings (acceptEdits / bypassPermissions) if needed.',
 
