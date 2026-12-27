@@ -3106,6 +3106,22 @@ function extractFirstUrl(text) {
   const m = URL_PATTERN.exec(text);
   return m ? m[0] : null;
 }
+var SUBSCRIPTION_URL_HOSTS = ["volcengine.com"];
+function safeSubscriptionUrl(text) {
+  const raw = extractFirstUrl(text);
+  if (!raw)
+    return DEFAULT_CODING_PLAN_URL;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:")
+      return DEFAULT_CODING_PLAN_URL;
+    const host = url.hostname.toLowerCase();
+    const allowed = SUBSCRIPTION_URL_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    return allowed ? url.toString() : DEFAULT_CODING_PLAN_URL;
+  } catch (e) {
+    return DEFAULT_CODING_PLAN_URL;
+  }
+}
 var DEFAULT_CODING_PLAN_URL = "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?OpenModelVisible=false&tab=CodingPlan";
 
 // src/chat/model-errors.ts
@@ -3677,23 +3693,30 @@ function detectWindowsTerminal(env, exists) {
 function buildPosixCommand(argv) {
   return argv.map(quotePosixPath).join(" ");
 }
-function buildWindowsLoginLauncherFile(argv) {
+function buildWindowsLoginLauncherFile(argv, windowTitle = "BuddyBridge Login") {
   const command = argv.map((p) => quoteWindowsPath(p.replace(/%/g, "%%"))).join(" ");
+  const safeTitle = windowTitle.replace(/[^A-Za-z0-9 _-]/g, "").trim() || "BuddyBridge Login";
+  const psTitle = safeTitle.replace(/'/g, "''");
   const sendKeys = [
     'start "" /b powershell -NoProfile -WindowStyle Hidden -Command ',
-    '"Start-Sleep -Seconds 4; ',
-    "$w=New-Object -ComObject WScript.Shell; ",
-    "$w.AppActivate('BuddyBridge Login'); ",
-    // 先回车确认「信任当前文件夹」（若没有该提示，空回车也不会提交内容）
+    // 守护（安全关键）：AppActivate 失败时绝不打字，避免把 /login 发进 Obsidian 笔记。
+    // 2-4 次重试（每次 500ms），仍失败直接退出，交给窗口里的中文提示手动输入。
+    `"$t='${psTitle}'; $w=New-Object -ComObject WScript.Shell; $ok=$false; `,
+    "for($i=0;$i -lt 4 -and -not $ok;$i++){ $ok=$w.AppActivate($t); if(-not $ok){Start-Sleep -Milliseconds 500} }; ",
+    "if(-not $ok){exit}; ",
+    // 窗口已存在但 CLI 界面可能还在加载：等 4 秒，并在每次打字前重新确认焦点
+    "Start-Sleep -Seconds 4; ",
+    "if(-not $w.AppActivate($t)){exit}; ",
     "$w.SendKeys('{ENTER}'); ",
     "Start-Sleep -Seconds 1; ",
+    "if(-not $w.AppActivate($t)){exit}; ",
     "$w.SendKeys('/login{ENTER}')",
     '"'
   ].join("");
   return [
     "@echo off",
     "chcp 65001 >nul",
-    "title BuddyBridge Login",
+    `title ${safeTitle}`,
     "echo.",
     "echo BuddyBridge: \u6B63\u5728\u6253\u5F00 CodeBuddy \u767B\u5F55\u7A97\u53E3...",
     "echo 4 \u79D2\u540E\u4F1A\u81EA\u52A8\u786E\u8BA4\u4FE1\u4EFB\u63D0\u793A\u5E76\u8F93\u5165 /login\uFF1B\u5982\u679C\u6CA1\u81EA\u52A8\u767B\u5F55\uFF0C\u8BF7\u624B\u52A8\u8F93\u5165 /login \u540E\u56DE\u8F66\u3002",
@@ -4385,10 +4408,9 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         cls: "mod-cta"
       });
       openBtn.onclick = (e) => {
-        var _a;
         e.preventDefault();
         e.stopPropagation();
-        this.openExternalUrl((_a = extractFirstUrl(errorMsg)) != null ? _a : DEFAULT_CODING_PLAN_URL);
+        this.openExternalUrl(safeSubscriptionUrl(errorMsg));
       };
     }
     if (suggestModelSettings && actions) {
@@ -4702,7 +4724,8 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       if (process.platform === "win32") {
         try {
           const launcher = path3.join(os.tmpdir(), `buddybridge-login-${Date.now()}.cmd`);
-          fs2.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv), "utf-8");
+          const windowTitle = `BuddyBridge Login ${Date.now().toString(36)}`;
+          fs2.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv, windowTitle), "utf-8");
           if (await this.runCommand("cmd.exe", ["/c", "start", "", "cmd.exe", "/k", launcher], env)) {
             (_b = (_a = setTimeout(() => {
               try {

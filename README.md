@@ -48,7 +48,7 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 - Current-note awareness: the active note's path is attached to each message
 - Conversation persistence across Obsidian restarts
 - **Live model catalog**: model list and credits come from the CLI handshake (refresh button in settings), with free-tier tags based on actual credits
-- **Guided re-login**: when the CLI login expires, a 3-step wizard opens the login window, copies `/login`, explains the folder-trust prompt, and detects success from the CLI log
+- **Guided re-login**: when the CLI login expires, a 3-step wizard opens the login window, copies `/login`, explains the folder-trust prompt, and detects success from the CLI log. On Windows it also confirms the folder-trust prompt and types `/login` automatically (only when the login window is verified to be focused; otherwise it falls back to manual paste)
 - Automatic CodeBuddy / Node.js path discovery on Windows and macOS (official standalone CLI first; the WorkBuddy-bundled lite CLI is only a last resort)
 - Configurable CLI path in settings
 
@@ -115,7 +115,7 @@ BuddyBridge 需要一个可独立登录的 CodeBuddy CLI。若插件检测到 CL
 - 当前笔记感知：发送消息时自动注入当前打开笔记的路径
 - 会话管理，重启后恢复对话历史
 - **实时模型目录**：模型列表和 credits 来自 CLI 握手（设置页可手动刷新），「免费」标记按真实 credits 计算
-- **登录向导**：CLI 登录过期时，3 步向导会打开登录窗口、复制 `/login`、说明信任文件夹提示，并从 CLI 日志自动检测登录成功
+- **登录向导**：CLI 登录过期时，3 步向导会打开登录窗口、复制 `/login`、说明信任文件夹提示，并从 CLI 日志自动检测登录成功；Windows 下还会自动确认信任提示并输入 `/login`（仅在确认登录窗口获得焦点时；否则回退手动粘贴）
 - CodeBuddy CLI 和 Node.js 路径自动发现（官方独立 CLI 优先，WorkBuddy 内置 lite CLI 仅最后兜底）
 - 设置中可配置 CLI 路径
 

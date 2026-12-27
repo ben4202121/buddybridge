@@ -128,30 +128,41 @@ export function buildPosixCommand(argv: string[]): string {
 }
 
 /**
- * Windows 登录启动器（批处理）：打开一个带中文提示的窗口，3 秒后尝试自动输入
+ * Windows 登录启动器（批处理）：打开一个带中文提示的窗口，约 4–5 秒后尝试自动输入
  * `/login` + 回车；若自动化失败，用户仍能看到窗口里的中文说明手动输入。
  *
  * 用批处理文件承载复杂引号（路径空格/括号/&/^/中文），启动行只引用这一个临时文件路径，
  * 避免 `start` 对多层引号的再解析（2.7.3 的 .cmd 坑）。
  */
-export function buildWindowsLoginLauncherFile(argv: string[]): string {
+export function buildWindowsLoginLauncherFile(
+    argv: string[],
+    windowTitle = 'BuddyBridge Login',
+): string {
     // 批处理里 % 会做变量展开：路径里的 % 需写成 %%
     const command = argv.map((p) => quoteWindowsPath(p.replace(/%/g, '%%'))).join(' ');
+    // 标题只允许安全字符，避免 batch/PowerShell 注入；同时降低 AppActivate 撞名概率
+    const safeTitle = windowTitle.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'BuddyBridge Login';
+    const psTitle = safeTitle.replace(/'/g, "''");
     const sendKeys = [
         'start "" /b powershell -NoProfile -WindowStyle Hidden -Command ',
-        '"Start-Sleep -Seconds 4; ',
-        '$w=New-Object -ComObject WScript.Shell; ',
-        "$w.AppActivate('BuddyBridge Login'); ",
-        // 先回车确认「信任当前文件夹」（若没有该提示，空回车也不会提交内容）
+        // 守护（安全关键）：AppActivate 失败时绝不打字，避免把 /login 发进 Obsidian 笔记。
+        // 2-4 次重试（每次 500ms），仍失败直接退出，交给窗口里的中文提示手动输入。
+        `"$t='${psTitle}'; $w=New-Object -ComObject WScript.Shell; $ok=$false; `,
+        'for($i=0;$i -lt 4 -and -not $ok;$i++){ $ok=$w.AppActivate($t); if(-not $ok){Start-Sleep -Milliseconds 500} }; ',
+        'if(-not $ok){exit}; ',
+        // 窗口已存在但 CLI 界面可能还在加载：等 4 秒，并在每次打字前重新确认焦点
+        'Start-Sleep -Seconds 4; ',
+        'if(-not $w.AppActivate($t)){exit}; ',
         "$w.SendKeys('{ENTER}'); ",
         'Start-Sleep -Seconds 1; ',
+        'if(-not $w.AppActivate($t)){exit}; ',
         "$w.SendKeys('/login{ENTER}')",
         '"',
     ].join('');
     return [
         '@echo off',
         'chcp 65001 >nul',
-        'title BuddyBridge Login',
+        `title ${safeTitle}`,
         'echo.',
         'echo BuddyBridge: 正在打开 CodeBuddy 登录窗口...',
         'echo 4 秒后会自动确认信任提示并输入 /login；如果没自动登录，请手动输入 /login 后回车。',

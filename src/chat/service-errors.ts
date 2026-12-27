@@ -28,6 +28,27 @@ export function extractFirstUrl(text: string | null | undefined): string | null 
     return m ? m[0] : null;
 }
 
+/** 允许作为续订入口的域名（防止错误文案诱导打开钓鱼页）。 */
+const SUBSCRIPTION_URL_HOSTS = ['volcengine.com'];
+
+/**
+ * 安全地取续订 URL：只接受 https + volcengine.com（含子域）；其余一律回退固定入口。
+ * 错误文本可能来自上游模型/网关，不能盲目打开其中任意 URL。
+ */
+export function safeSubscriptionUrl(text: string | null | undefined): string {
+    const raw = extractFirstUrl(text);
+    if (!raw) return DEFAULT_CODING_PLAN_URL;
+    try {
+        const url = new URL(raw);
+        if (url.protocol !== 'https:') return DEFAULT_CODING_PLAN_URL;
+        const host = url.hostname.toLowerCase();
+        const allowed = SUBSCRIPTION_URL_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+        return allowed ? url.toString() : DEFAULT_CODING_PLAN_URL;
+    } catch {
+        return DEFAULT_CODING_PLAN_URL;
+    }
+}
+
 /** 兜底续订入口（错误里没有 URL 时使用）。 */
 export const DEFAULT_CODING_PLAN_URL =
     'https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?OpenModelVisible=false&tab=CodingPlan';

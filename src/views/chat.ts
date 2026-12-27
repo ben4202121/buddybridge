@@ -15,7 +15,7 @@ import { getModelCatalog, normalizeModelCatalog, modelDisplayName, type ModelInf
 import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
-import { isSubscriptionFailureMessage, extractFirstUrl, DEFAULT_CODING_PLAN_URL } from '../chat/service-errors';
+import { isSubscriptionFailureMessage, safeSubscriptionUrl } from '../chat/service-errors';
 import { isModelSwitchRecommendedMessage, isThirdPartyModelConfigMessage, isModelBusyMessage } from '../chat/model-errors';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
 import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
@@ -788,7 +788,7 @@ export class BuddyBridgeChatView extends ItemView {
             openBtn.onclick = (e: MouseEvent) => {
                 e.preventDefault();
                 e.stopPropagation();
-                this.openExternalUrl(extractFirstUrl(errorMsg) ?? DEFAULT_CODING_PLAN_URL);
+                this.openExternalUrl(safeSubscriptionUrl(errorMsg));
             };
         }
         if (suggestModelSettings && actions) {
@@ -1127,11 +1127,13 @@ export class BuddyBridgeChatView extends ItemView {
         const env = stripLoginEnv(this.currentEnv()) as NodeJS.ProcessEnv;
         try {
             if (process.platform === 'win32') {
-                // 自动登录优先：临时 .cmd 里带中文提示，并在 3 秒后自动发送 /login + 回车。
+                // 自动登录优先：临时 .cmd 里带中文提示，并在约 4–5 秒后自动发送 /login + 回车。
                 // 用批处理承载复杂引号，外层只引用临时文件路径，避免 start 的多层引号问题。
                 try {
                     const launcher = path.join(os.tmpdir(), `buddybridge-login-${Date.now()}.cmd`);
-                    fs.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv), 'utf-8');
+                    // 唯一窗口标题：降低 AppActivate 撞名概率（SendKeys 守护失败就不打字）
+                    const windowTitle = `BuddyBridge Login ${Date.now().toString(36)}`;
+                    fs.writeFileSync(launcher, buildWindowsLoginLauncherFile(launch.argv, windowTitle), 'utf-8');
                     if (await this.runCommand('cmd.exe', ['/c', 'start', '', 'cmd.exe', '/k', launcher], env)) {
                         setTimeout(() => {
                             try { fs.unlinkSync(launcher); } catch { /* ignore */ }

@@ -2,6 +2,7 @@ import {
     DEFAULT_CODING_PLAN_URL,
     extractFirstUrl,
     isSubscriptionFailureMessage,
+    safeSubscriptionUrl,
 } from '../src/chat/service-errors';
 
 // 实测报错（2026-12-27）：模型服务订阅过期，不是 CLI 登录问题。
@@ -47,5 +48,18 @@ describe('extractFirstUrl', () => {
     it('无 URL → null；兜底 URL 存在', () => {
         expect(extractFirstUrl('no url here')).toBeNull();
         expect(DEFAULT_CODING_PLAN_URL).toContain('console.volcengine.com/ark');
+    });
+});
+describe('safeSubscriptionUrl（只允许 volcengine.com，防钓鱼）', () => {
+    it('volcengine 域名（含子域）允许', () => {
+        expect(safeSubscriptionUrl(REAL_ERROR)).toContain('console.volcengine.com/ark');
+        expect(safeSubscriptionUrl('see https://volcengine.com/x')).toContain('https://volcengine.com/x');
+    });
+
+    it('其他域名 / http / 非法 URL → 回退固定入口', () => {
+        expect(safeSubscriptionUrl('see https://evil.example.com/login')).toBe(DEFAULT_CODING_PLAN_URL);
+        expect(safeSubscriptionUrl('see https://volcengine.com.evil.example/x')).toBe(DEFAULT_CODING_PLAN_URL);
+        expect(safeSubscriptionUrl('see http://console.volcengine.com/x')).toBe(DEFAULT_CODING_PLAN_URL);
+        expect(safeSubscriptionUrl('no url')).toBe(DEFAULT_CODING_PLAN_URL);
     });
 });
