@@ -18,7 +18,7 @@ import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
 import { isSubscriptionFailureMessage, safeSubscriptionUrl } from '../chat/service-errors';
 import { isModelSwitchRecommendedMessage, isThirdPartyModelConfigMessage, isModelBusyMessage } from '../chat/model-errors';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
-import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, hasLoginEventSince } from '../auth-assist';
+import { hasCliLoginTraces, readCliSettings, isVaultAuthorized, applyVaultAuth, findLatestLoginEventSince } from '../auth-assist';
 import { LoginGuideModal } from './login-guide';
 import {
     buildCliLaunchCommand,
@@ -95,6 +95,8 @@ export class BuddyBridgeChatView extends ItemView {
     private loginGuideShownAt: number | null = null;
     /** 当前打开的登录向导（聊天成功/检测成功时一并关闭，避免“窗口还在”）。 */
     private loginGuideModal: LoginGuideModal | null = null;
+    /** 登录真实探测缓存：按“最新登录标记时间戳”去重，避免轮询重复发免费模型请求。 */
+    private loginProbeCache: { marker: number; result: 'ok' | 'auth' | 'unknown' } | null = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     private initPollTimer: number | null = null;
     private commandDropdown!: HTMLElement | null;
@@ -974,7 +976,12 @@ export class BuddyBridgeChatView extends ItemView {
             }
             if (this.initBannerMode === 'relogin') {
                 const since = this.loginBannerShownAt ?? Date.now();
-                if (await this.isLoginNowValid(since)) {
+                // 只认「since 之后真实聊天成功」或「真实探测 ok」；
+                // 日志事件仅用于触发探测（auth_success 等启动事件不算成功）。
+                const status = this.chatVerifiedSince(since)
+                    ? 'ok'
+                    : await this.verifyLogin(since, { allowProbe: true, notify: false });
+                if (status === 'ok') {
                     this.stopInitPolling();
                     // 已存活的 ACP 常驻进程仍持有旧登录态：销毁，让下一条消息用新凭据重连
                     // （print 模式每条消息新起进程，无需处理）。
@@ -1080,7 +1087,8 @@ export class BuddyBridgeChatView extends ItemView {
 
         // 已经能正常聊天 → 登录有效，不需要再向导（修复「已登录但点向导仍提示未检测到」）
         const currentSince = this.loginBannerShownAt ?? Date.now();
-        if (await this.isLoginNowValid(currentSince)) {
+        this.loginProbeCache = null;
+        if (this.chatVerifiedSince(currentSince)) {
             this.api.disposeAcp();
             this.hideInitBanner();
             new Notice(t('init.reloginDetected'));
@@ -1097,15 +1105,21 @@ export class BuddyBridgeChatView extends ItemView {
             commandDisplay: launch?.display ?? fallbackLaunchDisplay(cli),
             authEnvOverrides: overrides,
             onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
-            onDetect: async () => {
+            onDetect: async (auto: boolean) => {
                 const since = this.loginBannerShownAt ?? this.loginGuideShownAt ?? Date.now();
-                const ok = await this.isLoginNowValid(since);
-                if (ok) {
+                // 自动轮询：只在出现新登录标记时探测一次（缓存去重）；手动检测每次都强制真实探测
+                const status = await this.verifyLogin(since, {
+                    allowProbe: true,
+                    forceProbe: !auto,
+                    notify: !auto,
+                });
+                if (status === 'ok') {
                     // 第 6 条：旧 ACP 进程可能仍持旧凭据，销毁后下一条消息用新凭据重连
                     this.api.disposeAcp();
                     this.hideInitBanner();
+                    return true;
                 }
-                return ok;
+                return false;
             },
             onCopy: (text) => this.copyToClipboard(text),
         });
@@ -1114,17 +1128,38 @@ export class BuddyBridgeChatView extends ItemView {
     }
 
     /**
-     * 登录是否已经有效（登录检测的单一真源）：
-     * - 最近一次真实聊天成功（lastSuccessfulTurnAt，60 秒内或晚于 since）= 登录有效；
-     * - 或 since 之后出现登录日志（userId changed / auth_success 等）。
-     * 避免只依赖日志格式：CLI 版本/日志路径变化时，能聊天就是最强证据。
+     * 登录检测（2.9.2 单一真源）：
+     * - 只认「since 之后真实聊天成功」（lastSuccessfulTurnAt >= since），不再用“60 秒内成功”；
+     * - 日志里的 userId changed 仅作为触发信号 → 跑一次真实探测（免费模型极短 prompt）；
+     * - 探测结果 ok 才算成功；auth（401）/unknown 保持向导打开并提示。
      */
-    private async isLoginNowValid(since: number): Promise<boolean> {
+    private chatVerifiedSince(since: number): boolean {
         const last = this.api.lastSuccessfulTurnAt;
-        if (last > 0 && (last >= since || Date.now() - last <= 60_000)) {
-            return true;
+        return last > 0 && last >= since;
+    }
+
+    private async verifyLogin(
+        since: number,
+        opts: { allowProbe?: boolean; forceProbe?: boolean; notify?: boolean } = {},
+    ): Promise<'ok' | 'auth' | 'unknown' | 'not-yet'> {
+        if (this.chatVerifiedSince(since)) return 'ok';
+        if (!opts.allowProbe) return 'not-yet';
+
+        const marker = await findLatestLoginEventSince(since);
+        if (marker === null && !opts.forceProbe) return 'not-yet';
+        if (!opts.forceProbe && marker !== null && this.loginProbeCache?.marker === marker) {
+            return this.loginProbeCache.result;
         }
-        return hasLoginEventSince(since);
+
+        const result = await this.api.probeLogin(this.vaultPath);
+        if (marker !== null) {
+            this.loginProbeCache = { marker, result };
+        }
+        if (opts.notify) {
+            if (result === 'auth') new Notice(t('loginGuide.probeAuthFail'));
+            else if (result === 'unknown') new Notice(t('loginGuide.probeUnknown'));
+        }
+        return result;
     }
 
     /**
@@ -1341,14 +1376,19 @@ export class BuddyBridgeChatView extends ItemView {
      */
     private async retestInit(): Promise<void> {
         if (this.initBannerMode === 'relogin') {
-            // 登录有效性单一真源：最近聊天成功 or since 之后的登录日志（不只看日志格式）
+            // 手动检测：强制真实探测一次（免费模型极短 prompt）；auth/unknown 会各自提示
             const since = this.loginBannerShownAt ?? Date.now();
-            if (await this.isLoginNowValid(since)) {
+            const status = await this.verifyLogin(since, {
+                allowProbe: true,
+                forceProbe: true,
+                notify: true,
+            });
+            if (status === 'ok') {
                 // 旧 ACP 进程的凭据不会自动刷新：销毁后下一条消息重连
                 this.api.disposeAcp();
                 this.hideInitBanner();
                 new Notice(t('init.reloginDetected'));
-            } else {
+            } else if (status === 'not-yet') {
                 new Notice(t('init.reloginNotFound'));
             }
             return;

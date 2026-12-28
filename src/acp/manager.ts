@@ -13,6 +13,7 @@ import { AcpConnection, type AcpPermissionRequest, type AcpPermissionResponder }
 import { mapAcpEvent, parseToolCall, parsePromptFailure, extractModelCatalogFromSession, extractModelCatalogFromConfigUpdate } from './events';
 import type { StreamChunk } from '../api';
 import type { ModelInfo } from '../models';
+import { isAuthFailureMessage } from '../chat/auth';
 import { getErrorMessage, getString, isObject } from '../types';
 
 /** 空闲回收阈值（无活跃 prompt 后多久 kill 进程） */
@@ -462,6 +463,45 @@ export class AcpSessionManager {
             handle.idleTimer = null;
         }, IDLE_TIMEOUT_MS);
         handle.idleTimer.unref?.();
+    }
+
+    /**
+     * 登录真实探测（2.9.2）：只握手不足——实测登录过期时 `session/new` 仍成功，
+     * 401 在 `session/prompt` 才报。用一条极短 prompt 验证（模型由调用方指定为免费模型）：
+     * ok / auth（401）/ unknown（超时、其他错误）。
+     */
+    async probePrompt(vaultPath?: string): Promise<'ok' | 'auth' | 'unknown'> {
+        const timeout = Math.min(this.options.timeoutMs > 0 ? this.options.timeoutMs : 20_000, 20_000);
+        const conn = new AcpConnection({
+            scriptPath: this.options.scriptPath,
+            nodePath: this.options.nodePath,
+            permissionMode: this.permissionMode,
+            model: this.model,
+            cwd: vaultPath,
+            timeoutMs: timeout,
+            onSessionUpdate: () => {},
+            onExit: () => {},
+        });
+        try {
+            await conn.start();
+            const newRes = await conn.request('session/new', {
+                cwd: vaultPath ?? '',
+                mcpServers: [],
+            }, timeout);
+            const sessionId = getString(isObject(newRes) ? newRes : {}, 'sessionId') ?? '';
+            if (!sessionId) return 'unknown';
+            const res = await conn.request('session/prompt', {
+                sessionId,
+                prompt: [{ type: 'text', text: 'hi' }],
+            }, timeout);
+            const failure = parsePromptFailure(res);
+            if (failure) return isAuthFailureMessage(failure) ? 'auth' : 'unknown';
+            return 'ok';
+        } catch (e) {
+            return isAuthFailureMessage(getErrorMessage(e)) ? 'auth' : 'unknown';
+        } finally {
+            conn.stop();
+        }
     }
 
     /** 收到实时模型目录时回调（空数组不回调，避免把 UI 刷成空）。 */

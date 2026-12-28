@@ -769,3 +769,86 @@ describe('AcpSessionManager 旧会话加载超时（跨知识库/失效 session�
         }
     });
 });
+
+describe('AcpSessionManager probePrompt（2.9.2 登录真实探测）', () => {
+    function makeManager(): AcpSessionManager {
+        return new AcpSessionManager({
+            scriptPath: 'codebuddy',
+            permissionMode: 'acceptEdits',
+            timeoutMs: 500,
+        });
+    }
+
+    it('正常 prompt result → ok', async () => {
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+                if (req.method === 'session/new') respond({ sessionId: 'probe-ok' });
+                if (req.method === 'session/prompt') respond({ stopReason: 'end_turn' });
+            },
+        });
+        const manager = makeManager();
+        try {
+            await expect(manager.probePrompt('/v')).resolves.toBe('ok');
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+
+    it('refusal + 401 errorMessage → auth（session/new 成功也不能算登录）', async () => {
+        const errorMessage = JSON.stringify({
+            code: -32000,
+            message: 'Authentication required',
+            data: { statusCode: 401, details: '401 Authentication required. Please use /login', category: 'auth' },
+        });
+        const { server } = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+                if (req.method === 'session/new') respond({ sessionId: 'probe-auth' });
+                if (req.method === 'session/prompt') {
+                    respond({ stopReason: 'refusal', _meta: { 'codebuddy.ai/errorMessage': errorMessage } });
+                }
+            },
+        });
+        const manager = makeManager();
+        try {
+            await expect(manager.probePrompt('/v')).resolves.toBe('auth');
+        } finally {
+            server.restore();
+            manager.dispose();
+        }
+    });
+
+    it('JSON-RPC 401 错误 → auth；其他错误 → unknown', async () => {
+        const authServer = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+                if (req.method === 'session/new') respond({ sessionId: 'probe-auth2' });
+                if (req.method === 'session/prompt') respond(undefined, { code: -32000, message: '401 Authentication required' });
+            },
+        });
+        const m1 = makeManager();
+        try {
+            await expect(m1.probePrompt('/v')).resolves.toBe('auth');
+        } finally {
+            authServer.server.restore();
+            m1.dispose();
+        }
+
+        const otherServer = createFakeAcp({
+            onRequest: (req, respond) => {
+                if (req.method === 'initialize') respond({ protocolVersion: 1 });
+                if (req.method === 'session/new') respond({ sessionId: 'probe-other' });
+                if (req.method === 'session/prompt') respond(undefined, { code: -32000, message: 'model overloaded' });
+            },
+        });
+        const m2 = makeManager();
+        try {
+            await expect(m2.probePrompt('/v')).resolves.toBe('unknown');
+        } finally {
+            otherServer.server.restore();
+            m2.dispose();
+        }
+    });
+});

@@ -21,7 +21,8 @@ export interface LoginGuideOptions {
     /** 打开系统终端并运行 CLI；失败给出 message 供回退提示 */
     onLaunch: () => Promise<{ ok: boolean; message?: string }>;
     /** 检测登录是否成功（读 CLI 日志）；成功后调用方负责收横幅/销毁旧 ACP */
-    onDetect: () => Promise<boolean>;
+    /** 检测登录是否成功；auto=true 表示 5 秒轮询（只在有新登录标记时探测，避免频繁请求） */
+    onDetect: (auto: boolean) => Promise<boolean>;
     /** 复制文本到剪贴板 */
     onCopy: (text: string) => Promise<void>;
 }
@@ -137,7 +138,7 @@ export class LoginGuideModal extends Modal {
 
     private async handleDetect(): Promise<void> {
         try {
-            const ok = await this.options.onDetect();
+            const ok = await this.options.onDetect(false);
             if (ok) {
                 this.succeed();
             } else {
@@ -151,7 +152,7 @@ export class LoginGuideModal extends Modal {
 
     private async pollDetect(): Promise<void> {
         try {
-            if (await this.options.onDetect()) {
+            if (await this.options.onDetect(true)) {
                 this.succeed();
             }
         } catch {

@@ -651,6 +651,8 @@ export class BuddyBridgeAPI {
     private catalogRefreshInFlight: Promise<ModelInfo[] | null> | null = null;
     /** P4：最近一次目录刷新失败时间（冷却期内不再自动重试；手动刷新可 force 绕过）。 */
     private catalogRefreshFailedAt = 0;
+    /** 2.9.2：登录真实探测去重（并发只跑一次）。 */
+    private loginProbeInFlight: Promise<'ok' | 'auth' | 'unknown'> | null = null;
     /**
      * 在途流式请求的取消句柄表：sessionId → cancel 回调。
      * 传输层按会话并发：每个会话的流式各占一个独立进程（每条消息一个 spawn），
@@ -815,6 +817,41 @@ export class BuddyBridgeAPI {
         }
     }
 
+    /**
+     * 2.9.2：登录真实探测（只耗一次免费模型极短 prompt）。
+     * 先用实时目录选一个免费模型；没有免费模型/CLI 不可用 → unknown。
+     */
+    async probeLogin(vaultPath?: string): Promise<'ok' | 'auth' | 'unknown'> {
+        if (this.loginProbeInFlight) return this.loginProbeInFlight;
+        const task = this.doProbeLogin(vaultPath).finally(() => {
+            this.loginProbeInFlight = null;
+        });
+        this.loginProbeInFlight = task;
+        return task;
+    }
+
+    private async doProbeLogin(vaultPath?: string): Promise<'ok' | 'auth' | 'unknown'> {
+        try {
+            const models = await this.refreshModelCatalog(vaultPath);
+            const free = models?.find((m) => m.free);
+            if (!free) return 'unknown';
+            const temp = new AcpSessionManager({
+                scriptPath: this.scriptPath,
+                nodePath: this.nodePath,
+                permissionMode: this.acpPermissionMode,
+                model: free.id,
+                timeoutMs: Math.min(this.timeout, 30_000),
+            });
+            try {
+                return await temp.probePrompt(vaultPath);
+            } finally {
+                temp.dispose();
+            }
+        } catch (e) {
+            return 'unknown';
+        }
+    }
+
     generateId(): string {
         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
             const r: number = (Math.random() * 16) | 0;
@@ -835,6 +872,11 @@ export class BuddyBridgeAPI {
                     }
                 }
             } catch { /* 探测失败按原路径继续，错误卡会提示 */ }
+        }
+        // Node 路径也可能是旧 WorkBuddy 版本留下的失效目录：失效时回落自动探测
+        if (this.nodePath && !fs.existsSync(this.nodePath)) {
+            console.warn('[BB] configured node path missing; falling back to auto-detect:', this.nodePath);
+            this.setNodePath('');
         }
         // P1 缝合点：ACP 传输分支 —— 产出与下方 --print 路径相同的 StreamChunk 流，
         // 聊天视图 for-await 消费点零改动；取消经 activeStreams 定向到 ACP manager。

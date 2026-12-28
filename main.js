@@ -756,6 +756,41 @@ function mapAcpEvent(update) {
   }
 }
 
+// src/chat/auth.ts
+var AUTH_FAILURE_PATTERNS = [
+  // 英文 CLI（init-prompt 的已知陷阱里实测会报这句）
+  /authentication\s*required/i,
+  /authenticationrequired/i,
+  /authentication\s+failed/i,
+  /please\s+(?:use|run)\s+\/?login/i,
+  /\bnot\s+(?:logged|signed)\s+in\b/i,
+  /\blogin\s+(?:required|expired|has\s+expired|timed?\s*out)\b/i,
+  /\bunauthori[sz]ed\b/i,
+  // CLI 2.172 实测的内部错误码/类名（headless 包内字符串）
+  /\btokenexpirederror\b/i,
+  /\bjwt\s+expired\b/i,
+  /\bauth_expired\b/i,
+  // 401 只在 HTTP/状态码语境里算（避免「第 401 行报错」这类正文误判）
+  /(?:http|status|code|错误|状态码)\D{0,4}401\b/i,
+  /\b(?:access\s+)?token\s+(?:has\s+)?expired\b/i,
+  /\brefresh\s+token\s+(?:is\s+)?(?:expired|invalid|missing|failed)\b/i,
+  /\binvalid\s+(?:api[\s_-]?key|access[\s_-]?token|credentials|token)\b/i,
+  // 中文 CLI / 中文 Windows 提示
+  /(?:登录|登陆)(?:状态)?(?:已)?(?:失效|过期|超时)/,
+  /(?:未登录|请重新登录|需要重新登录|重新登录|认证失败|鉴权失败)/,
+  /(?:凭证|凭据)(?:已)?(?:过期|失效)/
+];
+function isAuthFailureMessage(text) {
+  if (!text)
+    return false;
+  return AUTH_FAILURE_PATTERNS.some((p) => p.test(text));
+}
+function isAuthFailureText(text) {
+  if (!text)
+    return false;
+  return /^401\s+unauthorized\.?$/i.test(text.trim());
+}
+
 // src/acp/manager.ts
 var IDLE_TIMEOUT_MS = 10 * 60 * 1e3;
 var SESSION_LOAD_TIMEOUT_MS = 8e3;
@@ -1120,6 +1155,49 @@ var AcpSessionManager = class {
     }, IDLE_TIMEOUT_MS);
     (_b = (_a = handle.idleTimer).unref) == null ? void 0 : _b.call(_a);
   }
+  /**
+   * 登录真实探测（2.9.2）：只握手不足——实测登录过期时 `session/new` 仍成功，
+   * 401 在 `session/prompt` 才报。用一条极短 prompt 验证（模型由调用方指定为免费模型）：
+   * ok / auth（401）/ unknown（超时、其他错误）。
+   */
+  async probePrompt(vaultPath) {
+    var _a;
+    const timeout = Math.min(this.options.timeoutMs > 0 ? this.options.timeoutMs : 2e4, 2e4);
+    const conn = new AcpConnection({
+      scriptPath: this.options.scriptPath,
+      nodePath: this.options.nodePath,
+      permissionMode: this.permissionMode,
+      model: this.model,
+      cwd: vaultPath,
+      timeoutMs: timeout,
+      onSessionUpdate: () => {
+      },
+      onExit: () => {
+      }
+    });
+    try {
+      await conn.start();
+      const newRes = await conn.request("session/new", {
+        cwd: vaultPath != null ? vaultPath : "",
+        mcpServers: []
+      }, timeout);
+      const sessionId = (_a = getString(isObject(newRes) ? newRes : {}, "sessionId")) != null ? _a : "";
+      if (!sessionId)
+        return "unknown";
+      const res = await conn.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "hi" }]
+      }, timeout);
+      const failure = parsePromptFailure(res);
+      if (failure)
+        return isAuthFailureMessage(failure) ? "auth" : "unknown";
+      return "ok";
+    } catch (e) {
+      return isAuthFailureMessage(getErrorMessage(e)) ? "auth" : "unknown";
+    } finally {
+      conn.stop();
+    }
+  }
   /** 收到实时模型目录时回调（空数组不回调，避免把 UI 刷成空）。 */
   notifyModelCatalog(models) {
     var _a, _b;
@@ -1161,41 +1239,6 @@ var AcpSessionManager = class {
 };
 function isToolCallUpdate(update) {
   return isObject(update) && update.sessionUpdate === "tool_call";
-}
-
-// src/chat/auth.ts
-var AUTH_FAILURE_PATTERNS = [
-  // 英文 CLI（init-prompt 的已知陷阱里实测会报这句）
-  /authentication\s*required/i,
-  /authenticationrequired/i,
-  /authentication\s+failed/i,
-  /please\s+(?:use|run)\s+\/?login/i,
-  /\bnot\s+(?:logged|signed)\s+in\b/i,
-  /\blogin\s+(?:required|expired|has\s+expired|timed?\s*out)\b/i,
-  /\bunauthori[sz]ed\b/i,
-  // CLI 2.172 实测的内部错误码/类名（headless 包内字符串）
-  /\btokenexpirederror\b/i,
-  /\bjwt\s+expired\b/i,
-  /\bauth_expired\b/i,
-  // 401 只在 HTTP/状态码语境里算（避免「第 401 行报错」这类正文误判）
-  /(?:http|status|code|错误|状态码)\D{0,4}401\b/i,
-  /\b(?:access\s+)?token\s+(?:has\s+)?expired\b/i,
-  /\brefresh\s+token\s+(?:is\s+)?(?:expired|invalid|missing|failed)\b/i,
-  /\binvalid\s+(?:api[\s_-]?key|access[\s_-]?token|credentials|token)\b/i,
-  // 中文 CLI / 中文 Windows 提示
-  /(?:登录|登陆)(?:状态)?(?:已)?(?:失效|过期|超时)/,
-  /(?:未登录|请重新登录|需要重新登录|重新登录|认证失败|鉴权失败)/,
-  /(?:凭证|凭据)(?:已)?(?:过期|失效)/
-];
-function isAuthFailureMessage(text) {
-  if (!text)
-    return false;
-  return AUTH_FAILURE_PATTERNS.some((p) => p.test(text));
-}
-function isAuthFailureText(text) {
-  if (!text)
-    return false;
-  return /^401\s+unauthorized\.?$/i.test(text.trim());
 }
 
 // src/api.ts
@@ -1669,6 +1712,8 @@ var BuddyBridgeAPI = class {
     this.catalogRefreshInFlight = null;
     /** P4：最近一次目录刷新失败时间（冷却期内不再自动重试；手动刷新可 force 绕过）。 */
     this.catalogRefreshFailedAt = 0;
+    /** 2.9.2：登录真实探测去重（并发只跑一次）。 */
+    this.loginProbeInFlight = null;
     /**
      * 在途流式请求的取消句柄表：sessionId → cancel 回调。
      * 传输层按会话并发：每个会话的流式各占一个独立进程（每条消息一个 spawn），
@@ -1811,6 +1856,41 @@ var BuddyBridgeAPI = class {
       temp.dispose();
     }
   }
+  /**
+   * 2.9.2：登录真实探测（只耗一次免费模型极短 prompt）。
+   * 先用实时目录选一个免费模型；没有免费模型/CLI 不可用 → unknown。
+   */
+  async probeLogin(vaultPath) {
+    if (this.loginProbeInFlight)
+      return this.loginProbeInFlight;
+    const task = this.doProbeLogin(vaultPath).finally(() => {
+      this.loginProbeInFlight = null;
+    });
+    this.loginProbeInFlight = task;
+    return task;
+  }
+  async doProbeLogin(vaultPath) {
+    try {
+      const models = await this.refreshModelCatalog(vaultPath);
+      const free = models == null ? void 0 : models.find((m) => m.free);
+      if (!free)
+        return "unknown";
+      const temp = new AcpSessionManager({
+        scriptPath: this.scriptPath,
+        nodePath: this.nodePath,
+        permissionMode: this.acpPermissionMode,
+        model: free.id,
+        timeoutMs: Math.min(this.timeout, 3e4)
+      });
+      try {
+        return await temp.probePrompt(vaultPath);
+      } finally {
+        temp.dispose();
+      }
+    } catch (e) {
+      return "unknown";
+    }
+  }
   generateId() {
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
       const r = Math.random() * 16 | 0;
@@ -1831,6 +1911,10 @@ var BuddyBridgeAPI = class {
         }
       } catch (e) {
       }
+    }
+    if (this.nodePath && !fs.existsSync(this.nodePath)) {
+      console.warn("[BB] configured node path missing; falling back to auto-detect:", this.nodePath);
+      this.setNodePath("");
     }
     if (this.transportMode === "acp") {
       if (!this.acp) {
@@ -2460,6 +2544,8 @@ var ZH = {
   "loginGuide.detectBtn": "\u68C0\u6D4B\u767B\u5F55",
   "loginGuide.detected": "\u68C0\u6D4B\u5230\u767B\u5F55\u6210\u529F\uFF0CCodeBuddy CLI \u5DF2\u6062\u590D\u3002",
   "loginGuide.notDetected": "\u8FD8\u6CA1\u68C0\u6D4B\u5230\u767B\u5F55\u6210\u529F\u3002\u8BF7\u786E\u8BA4\u5DF2\u7C98\u8D34 /login \u5E76\u56DE\u8F66\u3001\u6D4F\u89C8\u5668\u6388\u6743\u5DF2\u5B8C\u6210\u3001\u7A97\u53E3\u6CA1\u6709\u5173\u95ED\u3002",
+  "loginGuide.probeAuthFail": "\u4ECD\u672A\u767B\u5F55\uFF1ACLI \u8FD4\u56DE 401\u3002\u8BF7\u786E\u8BA4\u7EC8\u7AEF\u91CC\u5DF2\u5B8C\u6210 /login \u548C\u6D4F\u89C8\u5668\u6388\u6743\uFF085 \u5206\u949F\u7A97\u53E3\uFF09\uFF0C\u7136\u540E\u91CD\u65B0\u68C0\u6D4B\u3002",
+  "loginGuide.probeUnknown": "\u65E0\u6CD5\u81EA\u52A8\u9A8C\u8BC1\u767B\u5F55\u72B6\u6001\uFF08\u53EF\u80FD\u6CA1\u6709\u53EF\u7528\u7684\u514D\u8D39\u6A21\u578B\uFF0C\u6216 CLI \u65E0\u54CD\u5E94\uFF09\u3002\u8BF7\u5728\u7EC8\u7AEF\u5B8C\u6210\u767B\u5F55\u540E\u76F4\u63A5\u53D1\u9001\u4E00\u6761\u6D88\u606F\u6D4B\u8BD5\u3002",
   "loginGuide.waiting": "\u7B49\u5F85\u6D4F\u89C8\u5668\u6388\u6743\u5B8C\u6210\u2026\uFF08\u4FDD\u6301\u7A97\u53E3\u6253\u5F00\uFF09",
   "loginGuide.openFailWin": "\u65E0\u6CD5\u542F\u52A8 cmd/wt.exe\u3002\u8BF7\u6539\u7528\u4E0B\u9762\u7684\u590D\u5236\u547D\u4EE4\u3002",
   "loginGuide.openFailMac": "\u65E0\u6CD5\u542F\u52A8 Terminal\uFF08open/AppleScript \u90FD\u5931\u8D25\uFF09\u3002\u8BF7\u6539\u7528\u4E0B\u9762\u7684\u590D\u5236\u547D\u4EE4\u3002",
@@ -2687,6 +2773,8 @@ var EN = {
   "loginGuide.detectBtn": "Check login",
   "loginGuide.detected": "Login detected \u2014 CodeBuddy CLI is ready again.",
   "loginGuide.notDetected": "No successful login detected yet. Check that you pasted /login and pressed Enter, finished the browser authorization, and kept the window open.",
+  "loginGuide.probeAuthFail": "Still not signed in: the CLI returned 401. Complete /login and the browser authorization in the terminal (within 5 minutes), then re-check.",
+  "loginGuide.probeUnknown": "Could not verify the login automatically (no free model available or the CLI did not respond). After signing in in the terminal, send a message to test.",
   "loginGuide.waiting": "Waiting for browser authorization\u2026 (keep the window open)",
   "loginGuide.openFailWin": "Could not start cmd/wt.exe. Use the copy command below instead.",
   "loginGuide.openFailMac": "Could not start Terminal (both open and AppleScript failed). Use the copy command below instead.",
@@ -3503,21 +3591,18 @@ function hasCliLoginTraces(homeDir = (0, import_os3.homedir)()) {
 }
 var LOGIN_LINE_PREFIX = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/;
 var LOGIN_MARKERS = [
-  // `userId changed:  -> <uuid>`（<init> -> <empty> 不算）
-  /userId changed:.*->\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*$/i,
-  // 实测日志里的认证成功事件：`[auth_success: ...] 认证成功`
-  /\bauth_success\b/i,
-  /认证成功|登录成功/
+  /userId changed:.*->\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*$/i
 ];
-async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) {
+async function findLatestLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) {
   var _a;
   const logsRoot = (0, import_path3.join)(homeDir, ".codebuddy", "logs");
   let days;
   try {
     days = (await (0, import_promises3.readdir)(logsRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name)).map((e) => e.name).sort().slice(-2);
   } catch (e) {
-    return false;
+    return null;
   }
+  let latest = null;
   for (const day of days) {
     const dir = (0, import_path3.join)(logsRoot, day);
     let files;
@@ -3549,14 +3634,17 @@ async function hasLoginEventSince(sinceMs, homeDir = (0, import_os3.homedir)()) 
             Number(prefix[6]),
             Number((_a = prefix[7]) != null ? _a : "0")
           ).getTime();
-          if (Number.isFinite(ts) && ts >= sinceMs - 5e3)
-            return true;
+          if (!Number.isFinite(ts))
+            continue;
+          if (ts >= sinceMs - 5e3 && (latest === null || ts > latest)) {
+            latest = ts;
+          }
         }
       } catch (e) {
       }
     }
   }
-  return false;
+  return latest;
 }
 async function applyVaultAuth(vaultPath, homeDir = (0, import_os3.homedir)()) {
   const path4 = cliSettingsPath(homeDir);
@@ -3677,7 +3765,7 @@ var LoginGuideModal = class extends import_obsidian.Modal {
   }
   async handleDetect() {
     try {
-      const ok = await this.options.onDetect();
+      const ok = await this.options.onDetect(false);
       if (ok) {
         this.succeed();
       } else {
@@ -3690,7 +3778,7 @@ var LoginGuideModal = class extends import_obsidian.Modal {
   }
   async pollDetect() {
     try {
-      if (await this.options.onDetect()) {
+      if (await this.options.onDetect(true)) {
         this.succeed();
       }
     } catch (e) {
@@ -3900,6 +3988,8 @@ var BuddyBridgeChatView = class extends import_obsidian2.ItemView {
     this.loginGuideShownAt = null;
     /** 当前打开的登录向导（聊天成功/检测成功时一并关闭，避免“窗口还在”）。 */
     this.loginGuideModal = null;
+    /** 登录真实探测缓存：按“最新登录标记时间戳”去重，避免轮询重复发免费模型请求。 */
+    this.loginProbeCache = null;
     /** 引导条可见期间的自动就绪轮询定时器（id）；环境就绪即收起引导条，避免用户手动「重新检测」。 */
     this.initPollTimer = null;
     /** 各会话当前流式中的 assistant 消息 id（convId → msgId）；多会话各自一条流，互不串窗。 */
@@ -4655,7 +4745,8 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       }
       if (this.initBannerMode === "relogin") {
         const since = (_a = this.loginBannerShownAt) != null ? _a : Date.now();
-        if (await this.isLoginNowValid(since)) {
+        const status = this.chatVerifiedSince(since) ? "ok" : await this.verifyLogin(since, { allowProbe: true, notify: false });
+        if (status === "ok") {
           this.stopInitPolling();
           this.api.disposeAcp();
           this.hideInitBanner();
@@ -4751,7 +4842,8 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     const nodePath = (((_a = this.pluginSettings) == null ? void 0 : _a.nodePath) || findNodeExecutable() || "").trim();
     const launch = buildCliLaunchCommand(cli, nodePath);
     const currentSince = (_b = this.loginBannerShownAt) != null ? _b : Date.now();
-    if (await this.isLoginNowValid(currentSince)) {
+    this.loginProbeCache = null;
+    if (this.chatVerifiedSince(currentSince)) {
       this.api.disposeAcp();
       this.hideInitBanner();
       new import_obsidian2.Notice(t("init.reloginDetected"));
@@ -4767,15 +4859,20 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       commandDisplay: (_c = launch == null ? void 0 : launch.display) != null ? _c : fallbackLaunchDisplay(cli),
       authEnvOverrides: overrides,
       onLaunch: () => this.launchLoginTerminal(launch, overrides.length > 0),
-      onDetect: async () => {
+      onDetect: async (auto) => {
         var _a2, _b2;
         const since = (_b2 = (_a2 = this.loginBannerShownAt) != null ? _a2 : this.loginGuideShownAt) != null ? _b2 : Date.now();
-        const ok = await this.isLoginNowValid(since);
-        if (ok) {
+        const status = await this.verifyLogin(since, {
+          allowProbe: true,
+          forceProbe: !auto,
+          notify: !auto
+        });
+        if (status === "ok") {
           this.api.disposeAcp();
           this.hideInitBanner();
+          return true;
         }
-        return ok;
+        return false;
       },
       onCopy: (text) => this.copyToClipboard(text)
     });
@@ -4783,17 +4880,38 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     modal.open();
   }
   /**
-   * 登录是否已经有效（登录检测的单一真源）：
-   * - 最近一次真实聊天成功（lastSuccessfulTurnAt，60 秒内或晚于 since）= 登录有效；
-   * - 或 since 之后出现登录日志（userId changed / auth_success 等）。
-   * 避免只依赖日志格式：CLI 版本/日志路径变化时，能聊天就是最强证据。
+   * 登录检测（2.9.2 单一真源）：
+   * - 只认「since 之后真实聊天成功」（lastSuccessfulTurnAt >= since），不再用“60 秒内成功”；
+   * - 日志里的 userId changed 仅作为触发信号 → 跑一次真实探测（免费模型极短 prompt）；
+   * - 探测结果 ok 才算成功；auth（401）/unknown 保持向导打开并提示。
    */
-  async isLoginNowValid(since) {
+  chatVerifiedSince(since) {
     const last = this.api.lastSuccessfulTurnAt;
-    if (last > 0 && (last >= since || Date.now() - last <= 6e4)) {
-      return true;
+    return last > 0 && last >= since;
+  }
+  async verifyLogin(since, opts = {}) {
+    var _a;
+    if (this.chatVerifiedSince(since))
+      return "ok";
+    if (!opts.allowProbe)
+      return "not-yet";
+    const marker = await findLatestLoginEventSince(since);
+    if (marker === null && !opts.forceProbe)
+      return "not-yet";
+    if (!opts.forceProbe && marker !== null && ((_a = this.loginProbeCache) == null ? void 0 : _a.marker) === marker) {
+      return this.loginProbeCache.result;
     }
-    return hasLoginEventSince(since);
+    const result = await this.api.probeLogin(this.vaultPath);
+    if (marker !== null) {
+      this.loginProbeCache = { marker, result };
+    }
+    if (opts.notify) {
+      if (result === "auth")
+        new import_obsidian2.Notice(t("loginGuide.probeAuthFail"));
+      else if (result === "unknown")
+        new import_obsidian2.Notice(t("loginGuide.probeUnknown"));
+    }
+    return result;
   }
   /**
    * 用系统终端打开 CLI（第 3/4 条）：
@@ -5002,11 +5120,16 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     var _a;
     if (this.initBannerMode === "relogin") {
       const since = (_a = this.loginBannerShownAt) != null ? _a : Date.now();
-      if (await this.isLoginNowValid(since)) {
+      const status = await this.verifyLogin(since, {
+        allowProbe: true,
+        forceProbe: true,
+        notify: true
+      });
+      if (status === "ok") {
         this.api.disposeAcp();
         this.hideInitBanner();
         new import_obsidian2.Notice(t("init.reloginDetected"));
-      } else {
+      } else if (status === "not-yet") {
         new import_obsidian2.Notice(t("init.reloginNotFound"));
       }
       return;

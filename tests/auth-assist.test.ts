@@ -10,6 +10,7 @@ import {
     applyVaultAuth,
     readCliSettings,
     hasLoginEventSince,
+    findLatestLoginEventSince,
 } from '../src/auth-assist';
 import { LLM_WIKI_PERMISSIONS } from '../src/llm-wiki';
 
@@ -185,11 +186,28 @@ describe('hasLoginEventSince：多版本登录标记', () => {
     beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bb-login-mark-')); });
     afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-    it('识别 auth_success / 认证成功 行（Windows/其他 CLI 版本可能没有 userId changed）', async () => {
+    it('auth_success / 认证成功 单独出现不算登录成功（2.9.2 窄化为只认 userId changed）', async () => {
         const ts = new Date(Date.now() - 30_000);
         const dayDir = join(dir, '.codebuddy', 'logs', dayName(ts));
         mkdirSync(dayDir, { recursive: true });
         writeFileSync(join(dayDir, 'proj__test.log'), `[${stamp(ts)}] [Info] [AuthenticationSessionListener] [auth_success: user] 认证成功\n`, 'utf-8');
-        await expect(hasLoginEventSince(Date.now() - 60_000, dir)).resolves.toBe(true);
+        await expect(findLatestLoginEventSince(Date.now() - 60_000, dir)).resolves.toBeNull();
+        await expect(hasLoginEventSince(Date.now() - 60_000, dir)).resolves.toBe(false);
+    });
+
+    it('返回最新的 userId changed -> uuid 时间戳（触发真实探测用）', async () => {
+        const older = new Date(Date.now() - 90_000);
+        const newer = new Date(Date.now() - 20_000);
+        const uuid = '22222222-2222-4222-8222-222222222222';
+        for (const [ts, tag] of [[older, 'a'], [newer, 'b']] as Array<[Date, string]>) {
+            const dayDir = join(dir, '.codebuddy', 'logs', dayName(ts));
+            mkdirSync(dayDir, { recursive: true });
+            writeFileSync(
+                join(dayDir, `proj__${tag}.log`),
+                `[${stamp(ts)}] [Info] [pid=1] userId changed:  -> ${uuid}\n`,
+                'utf-8',
+            );
+        }
+        await expect(findLatestLoginEventSince(Date.now() - 120_000, dir)).resolves.toBe(newer.getTime());
     });
 });

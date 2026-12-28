@@ -149,24 +149,23 @@ export function hasCliLoginTraces(homeDir: string = homedir()): boolean {
  */
 const LOGIN_LINE_PREFIX = /^\[(\d{4})\/(\d{1,2})\/(\d{1,2})[ T](\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/;
 
-/** 不同 CLI 版本/平台的登录成功标记（只读日志，不读 token）。 */
+/**
+ * 登录成功标记：**只接受** `userId changed: -> <uuid>`。
+ * 不再接受 auth_success/认证成功——CLI 启动时带着本地缓存但被服务器拒绝的 token
+ * 也会写这类事件，单独出现不能证明登录可用（2.9.2 修复假成功）。
+ */
 const LOGIN_MARKERS: RegExp[] = [
-    // `userId changed:  -> <uuid>`（<init> -> <empty> 不算）
     /userId changed:.*->\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*$/i,
-    // 实测日志里的认证成功事件：`[auth_success: ...] 认证成功`
-    /\bauth_success\b/i,
-    /认证成功|登录成功/,
 ];
 
 /**
- * sinceMs 之后是否出现过「登录成功」的日志记录（只读日志，不读/不碰 token）。
- * 引导式登录用它做「登录完成自动发现」与「重新检测」，避免让用户盲目发消息试探。
- * 日志目录：~/.codebuddy/logs/<YYYY-MM-DD>/<project>__*.log（只扫最近两天）。
+ * sinceMs 之后**最新**一次真实登录事件的时间戳（无则 null）。
+ * 只作为「触发一次真实探测」的信号，本身不直接判定登录成功。
  */
-export async function hasLoginEventSince(
+export async function findLatestLoginEventSince(
     sinceMs: number,
     homeDir: string = homedir(),
-): Promise<boolean> {
+): Promise<number | null> {
     const logsRoot = join(homeDir, '.codebuddy', 'logs');
     let days: string[];
     try {
@@ -176,9 +175,10 @@ export async function hasLoginEventSince(
             .sort()
             .slice(-2);
     } catch {
-        return false;
+        return null;
     }
 
+    let latest: number | null = null;
     for (const day of days) {
         const dir = join(logsRoot, day);
         let files: string[];
@@ -190,7 +190,6 @@ export async function hasLoginEventSince(
         for (const f of files) {
             const filePath = join(dir, f);
             try {
-                // 登录会往日志里写行并更新 mtime：只读最近改动过的文件，避免扫全量日志
                 const st = await stat(filePath);
                 if (st.mtimeMs < sinceMs - 5 * 60_000) continue;
                 const text = await readFile(filePath, 'utf-8');
@@ -208,13 +207,23 @@ export async function hasLoginEventSince(
                         Number(prefix[6]),
                         Number(prefix[7] ?? '0'),
                     ).getTime();
-                    // 5 秒容差：日志时间戳与插件时钟可能有毫秒级偏差
-                    if (Number.isFinite(ts) && ts >= sinceMs - 5_000) return true;
+                    if (!Number.isFinite(ts)) continue;
+                    if (ts >= sinceMs - 5_000 && (latest === null || ts > latest)) {
+                        latest = ts;
+                    }
                 }
             } catch { /* 文件被删/无权限：忽略 */ }
         }
     }
-    return false;
+    return latest;
+}
+
+/** sinceMs 之后是否出现过登录标记（仅触发探测用；不代表登录真的可用）。 */
+export async function hasLoginEventSince(
+    sinceMs: number,
+    homeDir: string = homedir(),
+): Promise<boolean> {
+    return (await findLatestLoginEventSince(sinceMs, homeDir)) !== null;
 }
 
 export async function applyVaultAuth(

@@ -1381,3 +1381,45 @@ describe('resolveCodebuddyPath APPDATA 缺失时用 USERPROFILE 兜底（2.9.1�
         );
     });
 });
+
+describe('probeLogin（2.9.2 真实探测）', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    it('选免费模型并返回探测结果 ok', async () => {
+        const api = new BuddyBridgeAPI();
+        jest.spyOn(api, 'refreshModelCatalog').mockResolvedValue([
+            { id: 'paid', name: 'Paid', free: false },
+            { id: 'free', name: 'Free', free: true },
+        ]);
+        const probe = jest.spyOn(AcpSessionManager.prototype, 'probePrompt').mockResolvedValue('ok');
+        await expect(api.probeLogin()).resolves.toBe('ok');
+        expect(probe).toHaveBeenCalledTimes(1);
+    });
+
+    it('没有免费模型 → unknown（不发 prompt）', async () => {
+        const api = new BuddyBridgeAPI();
+        jest.spyOn(api, 'refreshModelCatalog').mockResolvedValue([
+            { id: 'paid', name: 'Paid', free: false },
+        ]);
+        const probe = jest.spyOn(AcpSessionManager.prototype, 'probePrompt').mockResolvedValue('ok');
+        await expect(api.probeLogin()).resolves.toBe('unknown');
+        expect(probe).not.toHaveBeenCalled();
+    });
+
+    it('并发调用共享 in-flight，只探测一次', async () => {
+        const api = new BuddyBridgeAPI();
+        let resolveProbe!: (v: 'ok' | 'auth' | 'unknown') => void;
+        jest.spyOn(api, 'refreshModelCatalog').mockResolvedValue([
+            { id: 'free', name: 'Free', free: true },
+        ]);
+        const probe = jest.spyOn(AcpSessionManager.prototype, 'probePrompt')
+            .mockImplementation(() => new Promise((r) => { resolveProbe = r; }));
+        const p1 = api.probeLogin();
+        const p2 = api.probeLogin();
+        // 等 refreshModelCatalog 的 mock 解析、probePrompt 真正被调用后再放行
+        await new Promise((r) => setTimeout(r, 0));
+        resolveProbe('auth');
+        await expect(Promise.all([p1, p2])).resolves.toEqual(['auth', 'auth']);
+        expect(probe).toHaveBeenCalledTimes(1);
+    });
+});

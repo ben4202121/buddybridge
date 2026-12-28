@@ -25,7 +25,7 @@ const ALL_KEYS = [
     'loginGuide.openOk', 'loginGuide.openOkCopyFail', 'loginGuide.openFail', 'loginGuide.noLaunch', 'loginGuide.commandLabel',
     'loginGuide.copyCommandBtn', 'loginGuide.commandCopied', 'loginGuide.step2Title', 'loginGuide.step2Detail',
     'loginGuide.copyLoginBtn', 'loginGuide.loginCopied', 'loginGuide.step3Title', 'loginGuide.detectBtn',
-    'loginGuide.detected', 'loginGuide.notDetected', 'loginGuide.waiting', 'loginGuide.openFailWin',
+    'loginGuide.detected', 'loginGuide.notDetected', 'loginGuide.probeAuthFail', 'loginGuide.probeUnknown', 'loginGuide.waiting', 'loginGuide.openFailWin',
     'loginGuide.openFailMac', 'loginGuide.openFailLinux',
     'msg.stopped', 'msg.noResponse', 'msg.errorPrefix', 'role.user', 'role.assistant',
     'notice.convFull', 'notice.requestFail', 'notice.gatewayEmpty', 'notice.permissionDenied', 'notice.sessionResetTimeout',
