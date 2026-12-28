@@ -1226,14 +1226,14 @@ function findNodeExecutable() {
   const nodeDirs = [];
   if (process.platform === "win32") {
     nodeDirs.push(path.dirname(process.execPath));
-    const appData = process.env.APPDATA || "";
+    const appData = process.env.APPDATA || (home ? path.join(home, "AppData", "Roaming") : "");
     if (appData) {
       nodeDirs.push(appData);
       nodeDirs.push(path.join(appData, "npm"));
     }
     const programFiles = process.env.ProgramFiles || "C:\\Program Files";
     const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
-    const localAppData = process.env.LOCALAPPDATA || "";
+    const localAppData = process.env.LOCALAPPDATA || (home ? path.join(home, "AppData", "Local") : "");
     nodeDirs.push(
       path.join(programFiles, "nodejs"),
       path.join(programFilesX86, "nodejs")
@@ -1330,8 +1330,8 @@ function resolveCodebuddyPath(customPath) {
     return process.env.CODEBUDDY_PATH;
   }
   const home = process.env.HOME || process.env.USERPROFILE || "";
-  const localAppData = process.env.LOCALAPPDATA || "";
-  const appData = process.env.APPDATA || "";
+  const localAppData = process.env.LOCALAPPDATA || (home ? path.join(home, "AppData", "Local") : "");
+  const appData = process.env.APPDATA || (home ? path.join(home, "AppData", "Roaming") : "");
   const programFiles = process.env.ProgramFiles || "C:\\Program Files";
   const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const isWin = process.platform === "win32";

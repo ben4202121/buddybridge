@@ -1337,3 +1337,47 @@ describe('resolveCodebuddyPath WorkBuddy 自带 Node 前缀（Windows 常见安�
         );
     });
 });
+
+describe('resolveCodebuddyPath APPDATA 缺失时用 USERPROFILE 兜底（2.9.1）', () => {
+    const originalPlatform = process.platform;
+    const originalHome = process.env.HOME;
+    const originalUserProfile = process.env.USERPROFILE;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalPath = process.env.PATH;
+    const originalCodebuddyPath = process.env.CODEBUDDY_PATH;
+    let tempDir: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-appdata-'));
+        const npmDir = path.join(tempDir, 'AppData', 'Roaming', 'npm');
+        fs.mkdirSync(npmDir, { recursive: true });
+        fs.writeFileSync(path.join(npmDir, 'codebuddy.cmd'), '');
+        process.env.HOME = tempDir;
+        process.env.USERPROFILE = tempDir;
+        delete process.env.APPDATA;
+        delete process.env.LOCALAPPDATA;
+        process.env.PATH = '/nonexistent-path-for-bb-test';
+        delete process.env.CODEBUDDY_PATH;
+        delete process.env.NVM_HOME;
+        delete process.env.NVM_SYMLINK;
+        delete process.env.npm_config_prefix;
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+    });
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+        process.env.HOME = originalHome;
+        if (originalUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = originalUserProfile;
+        if (originalAppData === undefined) delete process.env.APPDATA; else process.env.APPDATA = originalAppData;
+        if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = originalLocalAppData;
+        process.env.PATH = originalPath;
+        if (originalCodebuddyPath !== undefined) process.env.CODEBUDDY_PATH = originalCodebuddyPath;
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('APPDATA 为空仍能找到 %USERPROFILE%\\AppData\\Roaming\\npm\\codebuddy.cmd', () => {
+        expect(resolveCodebuddyPath('')).toBe(
+            path.join(tempDir, 'AppData', 'Roaming', 'npm', 'codebuddy.cmd'),
+        );
+    });
+});
