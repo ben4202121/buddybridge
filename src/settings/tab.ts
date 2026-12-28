@@ -27,9 +27,14 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
         new Setting(containerEl).setName(t('tab.heading.connection')).setHeading();
 
         let pathText: TextComponent;
+        const resolvedPath = plugin.api.getCodebuddyPath();
+        const resolvedDesc = resolvedPath === 'codebuddy'
+            ? t('settings.pathUnresolved')
+            : tF('settings.pathResolved', { path: resolvedPath });
+
         new Setting(containerEl)
             .setName(t('settings.pathName'))
-            .setDesc(t('settings.pathDesc'))
+            .setDesc(`${t('settings.pathDesc')}\n\n${resolvedDesc}`)
             .addText(text => {
                 pathText = text;
                 text.setPlaceholder(t('settings.pathPlaceholder'))
@@ -50,6 +55,7 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
                     pathText.setValue('');
                     await plugin.saveSettings();
                     new Notice(t('settings.pathCleared'));
+                    this.display();
                 }));
 
         new Setting(containerEl)

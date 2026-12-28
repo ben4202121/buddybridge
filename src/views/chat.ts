@@ -769,6 +769,8 @@ export class BuddyBridgeChatView extends ItemView {
         const thirdPartyConfig = isThirdPartyModelConfigMessage(errorMsg);
         const modelSwitch = isModelSwitchRecommendedMessage(errorMsg);
         const suggestModelSettings = subscriptionIssue || modelSwitch || thirdPartyConfig;
+        // 路径类错误（找不到 codebuddy / ENOENT）：错误卡给「路径设置」按钮
+        const pathIssue = /找不到 codebuddy|ENOENT|Cannot find module[^\n]*codebuddy/i.test(errorMsg);
         card.createDiv({ cls: 'buddybridge-error-card-title', text: t('error.title') });
         card.createDiv({ cls: 'buddybridge-error-card-body', text: errorMsg });
 
@@ -777,7 +779,7 @@ export class BuddyBridgeChatView extends ItemView {
             card.createDiv({ cls: 'buddybridge-error-card-hint', text: hint });
         }
 
-        const actions = (onRetry || subscriptionIssue || suggestModelSettings)
+        const actions = (onRetry || subscriptionIssue || suggestModelSettings || pathIssue)
             ? card.createDiv({ cls: 'buddybridge-error-card-actions' })
             : null;
         if (subscriptionIssue && actions) {
@@ -797,6 +799,17 @@ export class BuddyBridgeChatView extends ItemView {
                 cls: subscriptionIssue ? '' : 'mod-cta',
             });
             settingsBtn.onclick = (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.openPluginSettings();
+            };
+        }
+        if (pathIssue && actions) {
+            const pathBtn = actions.createEl('button', {
+                text: t('error.openPathSettings'),
+                cls: 'mod-cta',
+            });
+            pathBtn.onclick = (e: MouseEvent) => {
                 e.preventDefault();
                 e.stopPropagation();
                 this.openPluginSettings();

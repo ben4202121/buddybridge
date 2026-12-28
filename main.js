@@ -1350,9 +1350,48 @@ function resolveCodebuddyPath(customPath) {
     official.push(
       path.join(programFiles, "nodejs", "codebuddy.cmd"),
       path.join(programFiles, "nodejs", "node_modules", ".bin", "codebuddy.cmd"),
+      path.join(programFiles, "nodejs", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
       path.join(programFilesX86, "nodejs", "codebuddy.cmd"),
-      path.join(programFilesX86, "nodejs", "node_modules", ".bin", "codebuddy.cmd")
+      path.join(programFilesX86, "nodejs", "node_modules", ".bin", "codebuddy.cmd"),
+      path.join(programFilesX86, "nodejs", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy")
     );
+    official.push(
+      path.join(home, ".npm-global", "bin", "codebuddy.cmd"),
+      path.join(home, ".npm-global", "codebuddy.cmd"),
+      path.join(home, ".npm-global", "lib", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
+      path.join(home, ".npm-global", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
+      path.join(localAppData, "Programs", "nodejs", "codebuddy.cmd"),
+      path.join(localAppData, "Programs", "nodejs", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
+      path.join(home, "scoop", "shims", "codebuddy.cmd"),
+      path.join(process.env.ProgramData || "C:\\ProgramData", "chocolatey", "bin", "codebuddy.exe"),
+      path.join(home, ".codebuddy-cli", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
+      path.join(home, ".codebuddy-cli", "lib", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy")
+    );
+    if (appData) {
+      official.push(path.join(appData, "npm", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"));
+    }
+    for (const envName of ["NVM_HOME", "NVM_SYMLINK"]) {
+      const nvmDir = process.env[envName];
+      if (!nvmDir)
+        continue;
+      official.push(
+        path.join(nvmDir, "codebuddy.cmd"),
+        path.join(nvmDir, "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy")
+      );
+    }
+    if (home) {
+      const wbNodeVersionsDir = path.join(home, ".workbuddy", "binaries", "node", "versions");
+      try {
+        for (const v of fs.readdirSync(wbNodeVersionsDir)) {
+          official.push(
+            path.join(wbNodeVersionsDir, v, "codebuddy.cmd"),
+            path.join(wbNodeVersionsDir, v, "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy"),
+            path.join(wbNodeVersionsDir, v, "lib", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy")
+          );
+        }
+      } catch (e) {
+      }
+    }
     bundled.push(
       path.join(localAppData, "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.exe"),
       path.join(localAppData, "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy.cmd"),
@@ -1424,6 +1463,7 @@ function resolveCodebuddyPath(customPath) {
     } catch (e) {
     }
   }
+  console.warn("[BB] codebuddy CLI not found in candidate paths or PATH; set the path in plugin settings");
   return "codebuddy";
 }
 function parseMessageBlock(block) {
@@ -1613,6 +1653,8 @@ function escapeCmdArg(text) {
 }
 var BuddyBridgeAPI = class {
   constructor(timeout = TIMEOUT) {
+    /** 设置里显式填写的路径（空 = 自动探测）；自动路径失效时允许发送前重新探测。 */
+    this.customPath = "";
     this.nodePath = "";
     /** P1 传输方式：'print'（默认，旧路径）| 'acp'（常驻 ACP 进程） */
     this.transportMode = "print";
@@ -1654,7 +1696,8 @@ var BuddyBridgeAPI = class {
     this.scriptPath = resolveCodebuddyPath("");
   }
   setCodebuddyPath(p) {
-    const next = resolveCodebuddyPath(p);
+    this.customPath = p.trim();
+    const next = resolveCodebuddyPath(this.customPath);
     if (next !== this.scriptPath && this.acp) {
       this.acp.dispose();
       this.acp = null;
@@ -1777,6 +1820,18 @@ var BuddyBridgeAPI = class {
   }
   async *sendMessage(sessionId, text, vaultPath) {
     var _a;
+    if (!this.customPath) {
+      try {
+        if (this.scriptPath === "codebuddy" || !fs.existsSync(this.scriptPath)) {
+          const resolved = resolveCodebuddyPath("");
+          if (resolved !== this.scriptPath) {
+            console.log("[BB] auto re-resolved codebuddy path:", resolved);
+            this.scriptPath = resolved;
+          }
+        }
+      } catch (e) {
+      }
+    }
     if (this.transportMode === "acp") {
       if (!this.acp) {
         this.acp = new AcpSessionManager({
@@ -2348,13 +2403,14 @@ var ZH = {
   "error.title": "\u8BF7\u6C42\u5931\u8D25",
   "error.retry": "\u91CD\u8BD5",
   "error.retryAria": "\u91CD\u8BD5\u4E0A\u6B21\u53D1\u9001",
-  "error.hintPath": "\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u6B63\u786E\u7684 CodeBuddy \u8DEF\u5F84\uFF0C\u6216\u786E\u8BA4\u5DF2\u5B89\u88C5 WorkBuddy \u684C\u9762\u7248\u3002",
+  "error.hintPath": "\u8BF7\u5728 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u8FDE\u63A5 \u91CC\u70B9\u300C\u81EA\u52A8\u68C0\u6D4B\u300D\u6E05\u7A7A\u8DEF\u5F84\uFF1B\u4ECD\u627E\u4E0D\u5230\u65F6\uFF0C\u5728\u7EC8\u7AEF\u8FD0\u884C where codebuddy\uFF08Windows\uFF09\u6216 which codebuddy\uFF08macOS\uFF09\u67E5\u770B\u5B89\u88C5\u4F4D\u7F6E\uFF0C\u628A\u5B8C\u6574\u7684\u53EF\u6267\u884C\u6587\u4EF6\u8DEF\u5F84\u586B\u8FDB\u53BB\u3002",
   "error.hintNode": "\u8BF7\u786E\u8BA4 Node.js \u5DF2\u6B63\u786E\u5B89\u88C5\uFF0C\u6216\u8FD0\u884C\u73AF\u5883\u521D\u59CB\u5316\u63D0\u793A\u8BCD\u3002",
   "error.hintTimeout": "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5\u3002\u82E5\u521A\u5207\u6362\u8FC7\u77E5\u8BC6\u5E93\u6216\u957F\u65F6\u95F4\u672A\u4F7F\u7528\uFF0C\u65E7\u4F1A\u8BDD\u53EF\u80FD\u5DF2\u5931\u6548\u2014\u2014\u53EF\u70B9\u300C\u91CD\u8BD5\u300D\u6216\u65B0\u5EFA\u5BF9\u8BDD\uFF1B\u4ECD\u5931\u8D25\u518D\u68C0\u67E5\u767B\u5F55\u3002",
   "error.hintRelogin": "CodeBuddy CLI \u767B\u5F55\u5DF2\u5931\u6548\uFF08\u957F\u65F6\u95F4\u672A\u4F7F\u7528\u4F1A\u8FC7\u671F\uFF09\u3002\u70B9\u804A\u5929\u9762\u677F\u9876\u90E8\u7684\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\uFF0C\u6309 3 \u6B65\u5B8C\u6210\uFF08\u7EA6 1 \u5206\u949F\uFF09\u3002",
   "error.hintSubscription": "\u8FD9\u662F\u6A21\u578B\u670D\u52A1\u8BA2\u9605\u95EE\u9898\uFF08\u5982 Volcengine CodingPlan \u5DF2\u8FC7\u671F/\u65E0\u6548\uFF09\uFF0C\u4E0D\u662F CodeBuddy CLI \u767B\u5F55\u95EE\u9898\u3002\u70B9\u300C\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875\u300D\u7EED\u8BA2\uFF1B\u4E0D\u60F3\u7EED\u8BA2\u7684\u8BDD\uFF0C\u5230 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u9ED8\u8BA4\u6A21\u578B \u2192 \u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u6362\u4E00\u4E2A\u53EF\u7528\u7684\u5B98\u65B9\u6A21\u578B\uFF08\u5E26\u300C\u514D\u8D39\u300D\u6807\u8BB0\uFF09\u6216\u9009\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u3002",
   "error.openSubscription": "\u6253\u5F00\u8BA2\u9605\u7BA1\u7406\u9875",
   "error.openModelSettings": "\u6A21\u578B\u8BBE\u7F6E",
+  "error.openPathSettings": "\u8DEF\u5F84\u8BBE\u7F6E",
   "error.openSettingsFail": "\u65E0\u6CD5\u81EA\u52A8\u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\uFF0C\u8BF7\u624B\u52A8\u5230 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u4F20\u8F93 \u2192 \u9ED8\u8BA4\u6A21\u578B\uFF08\u70B9\u300C\u5237\u65B0\u6A21\u578B\u5217\u8868\u300D\u540E\u9009\u62E9\u53EF\u7528\u6A21\u578B\uFF09\u3002",
   "error.hintModelSwitch": "\u5F53\u524D\u8D26\u53F7\u65E0\u6CD5\u4F7F\u7528\u8FD9\u4E2A\u6A21\u578B\uFF08\u6A21\u578B\u4E0D\u53EF\u7528/\u65E0\u6743\u9650/\u79EF\u5206\u4E0D\u8DB3\uFF09\u3002\u70B9\u300C\u6A21\u578B\u8BBE\u7F6E\u300D\u6253\u5F00 \u8BBE\u7F6E \u2192 BuddyBridge \u2192 \u4F20\u8F93 \u2192 \u9ED8\u8BA4\u6A21\u578B \u2192 \u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u9009\u62E9\u5E26\u300C\u514D\u8D39\u300D\u6807\u8BB0\u7684\u53EF\u7528\u6A21\u578B\uFF0C\u6216\u9009\u300C\u8DDF\u968F CLI \u9ED8\u8BA4\u300D\u3002",
   "error.hintThirdPartyModel": "\u8FD9\u662F\u7B2C\u4E09\u65B9\u6A21\u578B\u7684\u914D\u7F6E\u95EE\u9898\uFF1A\u8BF7\u5728 CLI \u7684 models.json \u91CC\u8865\u5168 url / apiKey\uFF0C\u6216\u8BA9 WorkBuddy \u5E2E\u4F60\u914D\u7F6E\uFF1B\u4E5F\u53EF\u4EE5\u70B9\u300C\u6A21\u578B\u8BBE\u7F6E\u300D\u6362\u56DE\u5B98\u65B9\u6A21\u578B\u3002",
@@ -2444,6 +2500,8 @@ var ZH = {
   "settings.pathPlaceholder": "\u7559\u7A7A\u81EA\u52A8\u68C0\u6D4B\uFF08\u63A8\u8350\uFF09",
   "settings.pathClearTooltip": "\u6E05\u7A7A\u8DEF\u5F84\uFF0C\u6539\u4E3A\u81EA\u52A8\u68C0\u6D4B",
   "settings.pathCleared": "\u5DF2\u6E05\u7A7A\u8DEF\u5F84\uFF0C\u6539\u4E3A\u81EA\u52A8\u68C0\u6D4B\uFF08\u4E0B\u4E00\u6761\u6D88\u606F\u751F\u6548\uFF09",
+  "settings.pathResolved": "\u5F53\u524D\u89E3\u6790\uFF1A{path}",
+  "settings.pathUnresolved": "\u81EA\u52A8\u63A2\u6D4B\u5931\u8D25\uFF1A\u672A\u627E\u5230 codebuddy\u3002\u8BF7\u70B9\u300C\u81EA\u52A8\u68C0\u6D4B\u300D\u91CD\u8BD5\uFF0C\u6216\u586B\u5199\u5B8C\u6574\u8DEF\u5F84\uFF08\u53EF\u5148\u5728\u7EC8\u7AEF\u8FD0\u884C where codebuddy / which codebuddy\uFF09\u3002",
   "settings.nodeName": "Node \u8DEF\u5F84\uFF08\u53EF\u9009\uFF09",
   "settings.nodeDesc": "\u7559\u7A7A\u81EA\u52A8\u68C0\u6D4B\u3002\u4EC5\u5F53\u4EE5\u7EAF\u811A\u672C\u65B9\u5F0F\u542F\u52A8 codebuddy\uFF08\u975E .exe/.cmd\uFF09\u65F6\u4F7F\u7528\u3002",
   "settings.autoDetect": "\u81EA\u52A8\u68C0\u6D4B",
@@ -2572,13 +2630,14 @@ var EN = {
   "error.title": "Request failed",
   "error.retry": "Retry",
   "error.retryAria": "Retry last send",
-  "error.hintPath": "Set the correct CodeBuddy path in settings, or confirm WorkBuddy desktop is installed.",
+  "error.hintPath": "In Settings \u2192 BuddyBridge \u2192 Connection, click \u201CAuto-detect\u201D to clear the path; if it still fails, run where codebuddy (Windows) or which codebuddy (macOS) in a terminal and paste the full executable path.",
   "error.hintNode": "Confirm Node.js is installed correctly, or run the environment setup prompt.",
   "error.hintTimeout": "Request timed out, please retry. If you just switched vaults or have not used CodeBuddy for a long time, the old session may be stale \u2014 retry or start a new conversation; if it keeps failing, check the login.",
   "error.hintRelogin": "The CodeBuddy CLI login has expired (it expires after long periods of disuse). Open the \u201CLogin guide\u201D at the top of the chat panel and follow the 3 steps (about 1 minute).",
   "error.hintSubscription": "This is a model-service subscription issue (e.g. Volcengine CodingPlan expired/invalid), not a CodeBuddy CLI login issue. Click \u201COpen subscription page\u201D to renew; if you do not want to renew, go to Settings \u2192 BuddyBridge \u2192 Default model \u2192 Refresh models and pick an available official model (with the \u201CFree\u201D tag) or \u201CFollow CLI default\u201D.",
   "error.openSubscription": "Open subscription page",
   "error.openModelSettings": "Model settings",
+  "error.openPathSettings": "Path settings",
   "error.openSettingsFail": "Could not open plugin settings automatically. Go to Settings \u2192 BuddyBridge \u2192 Transport \u2192 Default model (click \u201CRefresh models\u201D, then pick an available model).",
   "error.hintModelSwitch": "This account cannot use the selected model (unavailable / no permission / insufficient credits). Click \u201CModel settings\u201D \u2192 Settings \u2192 BuddyBridge \u2192 Transport \u2192 Default model \u2192 Refresh models, then pick an available model with the \u201CFree\u201D tag, or \u201CFollow CLI default\u201D.",
   "error.hintThirdPartyModel": "This is a third-party model configuration issue: complete url / apiKey in the CLI\u2019s models.json, or let WorkBuddy configure it; you can also click \u201CModel settings\u201D to switch back to an official model.",
@@ -2662,6 +2721,8 @@ var EN = {
   "settings.pathPlaceholder": "Leave empty to auto-detect (recommended)",
   "settings.pathClearTooltip": "Clear the path and switch back to auto-detection",
   "settings.pathCleared": "Path cleared; auto-detection will be used for the next message.",
+  "settings.pathResolved": "Resolved: {path}",
+  "settings.pathUnresolved": "Auto-detection failed: codebuddy not found. Click \u201CAuto-detect\u201D to retry, or enter the full path (run where codebuddy / which codebuddy in a terminal to find it).",
   "settings.nodeName": "Node path (optional)",
   "settings.nodeDesc": "Leave empty for auto-detection. Only used when codebuddy is launched as a bare script (not .exe/.cmd).",
   "settings.autoDetect": "Auto-detect",
@@ -4409,13 +4470,14 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     const thirdPartyConfig = isThirdPartyModelConfigMessage(errorMsg);
     const modelSwitch = isModelSwitchRecommendedMessage(errorMsg);
     const suggestModelSettings = subscriptionIssue || modelSwitch || thirdPartyConfig;
+    const pathIssue = /找不到 codebuddy|ENOENT|Cannot find module[^\n]*codebuddy/i.test(errorMsg);
     card.createDiv({ cls: "buddybridge-error-card-title", text: t("error.title") });
     card.createDiv({ cls: "buddybridge-error-card-body", text: errorMsg });
     const hint = this.getErrorHint(errorMsg);
     if (hint) {
       card.createDiv({ cls: "buddybridge-error-card-hint", text: hint });
     }
-    const actions = onRetry || subscriptionIssue || suggestModelSettings ? card.createDiv({ cls: "buddybridge-error-card-actions" }) : null;
+    const actions = onRetry || subscriptionIssue || suggestModelSettings || pathIssue ? card.createDiv({ cls: "buddybridge-error-card-actions" }) : null;
     if (subscriptionIssue && actions) {
       const openBtn = actions.createEl("button", {
         text: t("error.openSubscription"),
@@ -4433,6 +4495,17 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
         cls: subscriptionIssue ? "" : "mod-cta"
       });
       settingsBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openPluginSettings();
+      };
+    }
+    if (pathIssue && actions) {
+      const pathBtn = actions.createEl("button", {
+        text: t("error.openPathSettings"),
+        cls: "mod-cta"
+      });
+      pathBtn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
         this.openPluginSettings();
@@ -5766,7 +5839,11 @@ var BuddyBridgeSettingTab = class extends import_obsidian4.PluginSettingTab {
     const plugin = this.plugin;
     new import_obsidian4.Setting(containerEl).setName(t("tab.heading.connection")).setHeading();
     let pathText;
-    new import_obsidian4.Setting(containerEl).setName(t("settings.pathName")).setDesc(t("settings.pathDesc")).addText((text) => {
+    const resolvedPath = plugin.api.getCodebuddyPath();
+    const resolvedDesc = resolvedPath === "codebuddy" ? t("settings.pathUnresolved") : tF("settings.pathResolved", { path: resolvedPath });
+    new import_obsidian4.Setting(containerEl).setName(t("settings.pathName")).setDesc(`${t("settings.pathDesc")}
+
+${resolvedDesc}`).addText((text) => {
       pathText = text;
       text.setPlaceholder(t("settings.pathPlaceholder")).setValue(plugin.settings.codebuddyPath).onChange(async (value) => {
         plugin.settings.codebuddyPath = value.trim();
@@ -5779,6 +5856,7 @@ var BuddyBridgeSettingTab = class extends import_obsidian4.PluginSettingTab {
       pathText.setValue("");
       await plugin.saveSettings();
       new import_obsidian4.Notice(t("settings.pathCleared"));
+      this.display();
     }));
     new import_obsidian4.Setting(containerEl).setName(t("settings.nodeName")).setDesc(t("settings.nodeDesc")).addText((text) => text.setPlaceholder(t("settings.autoDetect")).setValue(plugin.settings.nodePath).onChange(async (value) => {
       plugin.settings.nodePath = value;

@@ -259,9 +259,50 @@ export function resolveCodebuddyPath(customPath: string): string {
         official.push(
             path.join(programFiles, 'nodejs', 'codebuddy.cmd'),
             path.join(programFiles, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
+            path.join(programFiles, 'nodejs', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
             path.join(programFilesX86, 'nodejs', 'codebuddy.cmd'),
             path.join(programFilesX86, 'nodejs', 'node_modules', '.bin', 'codebuddy.cmd'),
+            path.join(programFilesX86, 'nodejs', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
         );
+
+        // 其他常见 npm / 包管理器前缀（用户自定义 prefix 不在 PATH 时 GUI 也找不到）
+        official.push(
+            path.join(home, '.npm-global', 'bin', 'codebuddy.cmd'),
+            path.join(home, '.npm-global', 'codebuddy.cmd'),
+            path.join(home, '.npm-global', 'lib', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+            path.join(home, '.npm-global', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+            path.join(localAppData, 'Programs', 'nodejs', 'codebuddy.cmd'),
+            path.join(localAppData, 'Programs', 'nodejs', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+            path.join(home, 'scoop', 'shims', 'codebuddy.cmd'),
+            path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'codebuddy.exe'),
+            path.join(home, '.codebuddy-cli', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+            path.join(home, '.codebuddy-cli', 'lib', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+        );
+        if (appData) {
+            official.push(path.join(appData, 'npm', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'));
+        }
+        // nvm-windows：NVM_HOME / NVM_SYMLINK 指向的 node 前缀
+        for (const envName of ['NVM_HOME', 'NVM_SYMLINK']) {
+            const nvmDir = process.env[envName];
+            if (!nvmDir) continue;
+            official.push(
+                path.join(nvmDir, 'codebuddy.cmd'),
+                path.join(nvmDir, 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+            );
+        }
+        // WorkBuddy 自带 Node 作为 npm 全局前缀（初始化提示词推荐的安装位置）
+        if (home) {
+            const wbNodeVersionsDir = path.join(home, '.workbuddy', 'binaries', 'node', 'versions');
+            try {
+                for (const v of fs.readdirSync(wbNodeVersionsDir)) {
+                    official.push(
+                        path.join(wbNodeVersionsDir, v, 'codebuddy.cmd'),
+                        path.join(wbNodeVersionsDir, v, 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+                        path.join(wbNodeVersionsDir, v, 'lib', 'node_modules', '@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy'),
+                    );
+                }
+            } catch { /* ignore missing directory */ }
+        }
 
         bundled.push(
             path.join(localAppData, 'Programs', 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy.exe'),
@@ -335,6 +376,7 @@ export function resolveCodebuddyPath(customPath: string): string {
         } catch { /* ignore inaccessible path */ }
     }
 
+    console.warn('[BB] codebuddy CLI not found in candidate paths or PATH; set the path in plugin settings');
     return 'codebuddy';
 }
 
@@ -590,6 +632,8 @@ export function escapeCmdArg(text: string): string {
 export class BuddyBridgeAPI {
     private timeout: number;
     private scriptPath: string;
+    /** 设置里显式填写的路径（空 = 自动探测）；自动路径失效时允许发送前重新探测。 */
+    private customPath = '';
     private nodePath = '';
     /** P1 传输方式：'print'（默认，旧路径）| 'acp'（常驻 ACP 进程） */
     private transportMode: 'print' | 'acp' = 'print';
@@ -617,7 +661,8 @@ export class BuddyBridgeAPI {
     }
 
     setCodebuddyPath(p: string): void {
-        const next = resolveCodebuddyPath(p);
+        this.customPath = p.trim();
+        const next = resolveCodebuddyPath(this.customPath);
         // ACP manager 创建时就把 scriptPath 捕获进 options：改路径必须销毁旧 manager，
         // 否则继续用老路径连（实测「改了路径但还能正常回答」的原因之一）。
         if (next !== this.scriptPath && this.acp) {
@@ -776,6 +821,18 @@ export class BuddyBridgeAPI {
     }
 
     async *sendMessage(sessionId: string, text: string, vaultPath?: string): AsyncGenerator<StreamChunk> {
+        // 自动探测可能因 CLI 后来安装/移动而失效：发送前再解析一次（显式自定义路径不覆盖）。
+        if (!this.customPath) {
+            try {
+                if (this.scriptPath === 'codebuddy' || !fs.existsSync(this.scriptPath)) {
+                    const resolved = resolveCodebuddyPath('');
+                    if (resolved !== this.scriptPath) {
+                        console.log('[BB] auto re-resolved codebuddy path:', resolved);
+                        this.scriptPath = resolved;
+                    }
+                }
+            } catch { /* 探测失败按原路径继续，错误卡会提示 */ }
+        }
         // P1 缝合点：ACP 传输分支 —— 产出与下方 --print 路径相同的 StreamChunk 流，
         // 聊天视图 for-await 消费点零改动；取消经 activeStreams 定向到 ACP manager。
         if (this.transportMode === 'acp') {

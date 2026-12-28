@@ -1295,3 +1295,45 @@ describe('refreshModelCatalog 去重 / 冷却（中风险 3）', () => {
         expect(spy).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('resolveCodebuddyPath WorkBuddy 自带 Node 前缀（Windows 常见安装）', () => {
+    const originalPlatform = process.platform;
+    const originalHome = process.env.HOME;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalPath = process.env.PATH;
+    const originalCodebuddyPath = process.env.CODEBUDDY_PATH;
+    let tempDir: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-wb-node-'));
+        const verDir = path.join(tempDir, '.workbuddy', 'binaries', 'node', 'versions', '22.22.2-6');
+        fs.mkdirSync(verDir, { recursive: true });
+        fs.writeFileSync(path.join(verDir, 'codebuddy.cmd'), '');
+        process.env.HOME = tempDir;
+        process.env.USERPROFILE = tempDir;
+        process.env.APPDATA = path.join(tempDir, 'empty-appdata');
+        process.env.LOCALAPPDATA = path.join(tempDir, 'empty-localappdata');
+        process.env.PATH = '/nonexistent-path-for-bb-test';
+        delete process.env.CODEBUDDY_PATH;
+        delete process.env.NVM_HOME;
+        delete process.env.NVM_SYMLINK;
+        delete process.env.npm_config_prefix;
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+    });
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+        process.env.HOME = originalHome;
+        if (originalAppData === undefined) delete process.env.APPDATA; else process.env.APPDATA = originalAppData;
+        if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = originalLocalAppData;
+        process.env.PATH = originalPath;
+        if (originalCodebuddyPath !== undefined) process.env.CODEBUDDY_PATH = originalCodebuddyPath;
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('在 ~/.workbuddy/binaries/node/versions/<ver>/codebuddy.cmd 命中', () => {
+        expect(resolveCodebuddyPath('')).toBe(
+            path.join(tempDir, '.workbuddy', 'binaries', 'node', 'versions', '22.22.2-6', 'codebuddy.cmd'),
+        );
+    });
+});
