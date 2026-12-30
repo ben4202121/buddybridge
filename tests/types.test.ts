@@ -312,6 +312,17 @@ describe('type helpers', () => {
     });
 });
 
+describe('migrateSettings v15 终止维护提示', () => {
+    it('缺失/非布尔 → false', () => {
+        expect(migrateSettings({ version: 14 }).deprecationNoticeDismissed).toBe(false);
+        expect(migrateSettings({ deprecationNoticeDismissed: 'yes' }).deprecationNoticeDismissed).toBe(false);
+    });
+
+    it('true 保留（用户已点过「知道了」）', () => {
+        expect(migrateSettings({ deprecationNoticeDismissed: true }).deprecationNoticeDismissed).toBe(true);
+    });
+});
+
 describe('migrateSettings P4 实时模型目录（v14）', () => {
     it('归一化持久化的 modelCatalog，并保留 updatedAt', () => {
         const r = migrateSettings({
@@ -336,7 +347,7 @@ describe('migrateSettings P4 实时模型目录（v14）', () => {
         const r = migrateSettings({ version: 13 });
         expect(r.modelCatalog).toEqual([]);
         expect(r.modelCatalogUpdatedAt).toBe(0);
-        expect(r.version).toBe(14);
+        expect(r.version).toBe(DEFAULT_SETTINGS.version);
     });
 
     it('modelCatalog 非数组 → 空目录', () => {

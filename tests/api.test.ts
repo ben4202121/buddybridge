@@ -5,9 +5,13 @@ import * as path from 'path';
 import * as os from 'os';
 import { AcpSessionManager } from '../src/acp/manager';
 import type { ModelInfo } from '../src/models';
+import { setDiscontinuedTransportForTests } from '../src/lifecycle';
 
 jest.mock('child_process');
 const mockedSpawn = spawn as jest.MockedFunction<typeof spawn>;
+
+// 2.9.3 生产环境硬断开 CLI；传输/解析测试临时恢复
+beforeEach(() => setDiscontinuedTransportForTests(false));
 
 function createFakeProc() {
     const handlers: Record<string, Function[]> = {};

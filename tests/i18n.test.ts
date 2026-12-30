@@ -20,6 +20,7 @@ const ALL_KEYS = [
     'error.hintSubscription', 'error.openSubscription', 'error.openModelSettings', 'error.openSettingsFail', 'error.openPathSettings',
     'error.hintModelSwitch', 'error.hintThirdPartyModel', 'error.hintModelBusy',
     'error.hintBundledCli', 'error.hintEnvPolluted',
+    'deprecation.bannerTitle', 'deprecation.bannerBody', 'deprecation.dismiss', 'deprecation.blocked', 'deprecation.inputDisabled',
     'init.reloginTitle', 'init.reloginDesc', 'init.reloginCopyBtn', 'init.reloginCopied', 'init.reloginRetestBtn', 'init.reloginDetected', 'init.reloginNotFound', 'init.reloginGuideBtn',
     'loginGuide.title', 'loginGuide.intro', 'loginGuide.envWarn', 'loginGuide.step1Title', 'loginGuide.openBtn',
     'loginGuide.openOk', 'loginGuide.openOkCopyFail', 'loginGuide.openFail', 'loginGuide.noLaunch', 'loginGuide.commandLabel',

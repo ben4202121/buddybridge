@@ -31,14 +31,27 @@ export default class BuddyBridgePlugin extends Plugin {
                 void this.applyModelCatalog(models);
             };
 
+            // 2.9.3：终止维护提示（未点过「知道了」时，启动即提示一次）
+            if (!this.settings.deprecationNoticeDismissed) {
+                new Notice(`${t('deprecation.bannerTitle')} — ${t('deprecation.bannerBody')}`, 8000);
+            }
+
             // 注册聊天视图
             this.registerView(
                 VIEW_TYPE_CHAT,
                 (leaf) => {
-                    const view = new BuddyBridgeChatView(leaf, this.api, async () => {
-                        const data = normalizePersistedData(await this.loadData());
-                        return data.conversations || [];
-                    });
+                    const view = new BuddyBridgeChatView(
+                        leaf,
+                        this.api,
+                        async () => {
+                            const data = normalizePersistedData(await this.loadData());
+                            return data.conversations || [];
+                        },
+                        async () => {
+                            this.settings.deprecationNoticeDismissed = true;
+                            await this.saveSettings();
+                        },
+                    );
                     this.chatView = view;
 
                     // 持久化回调

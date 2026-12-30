@@ -64,6 +64,8 @@ export interface BuddyBridgeSettings {
     modelCatalog: ModelInfo[];
     /** P4 实时目录更新时间（epoch ms；0 = 从未获取） */
     modelCatalogUpdatedAt: number;
+    /** 2.9.3 弃用提示：用户是否已点过「知道了」（每个 vault 只显示一次） */
+    deprecationNoticeDismissed: boolean;
     version: number;
 }
 
@@ -84,8 +86,9 @@ export interface BuddyBridgeSettings {
  * - v12：v2.6.0 新增 defaultModel（默认模型，ACP 模式生效，模型切换）
  * - v13：v2.7.0 新增 llmWikiEnabled（LLM Wiki 内置技能开关，P3）
  * - v14：v2.9.0 新增 modelCatalog + modelCatalogUpdatedAt（P4 实时模型目录）
+ * - v15：v2.9.3 新增 deprecationNoticeDismissed（终止维护一次性提示）
  */
-const CURRENT_SETTINGS_VERSION = 14;
+const CURRENT_SETTINGS_VERSION = 15;
 
 /** 聊天区字体大小范围（px），与设置页滑块联动 */
 export const FONT_SIZE_MIN = 12;
@@ -119,6 +122,7 @@ export const DEFAULT_SETTINGS: BuddyBridgeSettings = {
     llmWikiEnabled: false,
     modelCatalog: [],
     modelCatalogUpdatedAt: 0,
+    deprecationNoticeDismissed: false,
     version: CURRENT_SETTINGS_VERSION
 };
 
@@ -199,6 +203,10 @@ export function migrateSettings(stored: unknown): BuddyBridgeSettings {
     // P4 实时模型目录：归一化数组（过滤非法项/去重），缺失回落空（回退本地/静态清单）
     const modelCatalog = normalizeModelCatalog(stored.modelCatalog);
     const modelCatalogUpdatedAt = getNumber(stored, 'modelCatalogUpdatedAt') ?? 0;
+    // 2.9.3 弃用提示：缺失视为未点过
+    const deprecationNoticeDismissed = typeof stored.deprecationNoticeDismissed === 'boolean'
+        ? stored.deprecationNoticeDismissed
+        : DEFAULT_SETTINGS.deprecationNoticeDismissed;
 
     return {
         codebuddyPath: getString(stored, 'codebuddyPath') ?? DEFAULT_SETTINGS.codebuddyPath,
@@ -227,6 +235,7 @@ export function migrateSettings(stored: unknown): BuddyBridgeSettings {
         llmWikiEnabled,
         modelCatalog,
         modelCatalogUpdatedAt,
+        deprecationNoticeDismissed,
         version: CURRENT_SETTINGS_VERSION
     };
 }

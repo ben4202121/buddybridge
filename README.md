@@ -1,5 +1,25 @@
 # BuddyBridge
 
+> ## ⚠️ 停止维护 / No longer maintained
+>
+> 经官方客服核实：通过第三方工具调用 CodeBuddy CLI、或经中转/代理转发，属于未获官方授权的接入方式；平台已对相关账号执行风控。为避免用户账号继续承担风险，BuddyBridge 在 2.9.3 停止维护，并在传输层断开连接。
+>
+> Per the official support response: calling the CodeBuddy CLI through third-party tools, or relaying/proxying requests, is an unauthorised access method. The platform has already applied risk control to affected accounts. To avoid putting users' accounts at further risk, BuddyBridge ends maintenance at 2.9.3 and disconnects the transport.
+>
+> - **不要再通过本插件调用 CodeBuddy / WorkBuddy**（包括读写、搜索、批量修改等）。请改用官方 WorkBuddy / CodeBuddy 客户端。
+> - 本版本已在传输层**硬断开**：不会再启动 CodeBuddy CLI，也不会发起任何 CodeBuddy / WorkBuddy 请求；聊天历史只保留查看功能。
+> - 本项目自本条起**不再维护**：不再增加功能，不再跟进更新，也不保证现有配置以后还能正常工作。
+> - 已经安装的同学，建议在 Obsidian 的第三方插件设置中**关闭并卸载**本插件。
+>
+> - **Do not use this plugin to call CodeBuddy / WorkBuddy** (including reads, searches, or bulk edits). Use the official WorkBuddy / CodeBuddy clients instead.
+> - This final version **hard-disconnects the transport**: it will not start the CodeBuddy CLI or send any CodeBuddy / WorkBuddy requests. Chat history remains view-only.
+> - The project is **no longer maintained**: no new features, no updates, and no guarantee that an existing setup will keep working.
+> - If it is already installed, **disable and uninstall it** in Obsidian's plugin settings.
+>
+> 旧版本仅作历史参考保留；不要用真实 CodeBuddy / WorkBuddy 账号测试，研究代码只用 mock CLI。 / The old versions are kept for historical reference only. Do not test them with a real CodeBuddy / WorkBuddy account; use a mock CLI for code study.
+>
+> The documentation below is kept for historical reference only. / 以下文档仅作历史参考保留。
+
 > Connect Obsidian to the local WorkBuddy / CodeBuddy CLI — an AI chat assistant for your vault, with multi-turn streaming and tool calls.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -18,6 +38,8 @@ BuddyBridge is an unofficial Obsidian plugin that connects your vault to the loc
 - **A CodeBuddy CLI that can sign in independently on this machine.** Recommended: install the official standalone npm package `@tencent-ai/codebuddy-code` (provides the `codebuddy` / `cbc` commands), then launch `codebuddy` in a terminal and type `/login` once. `/login` is a slash command **inside** the CLI — passing it as a command-line argument is treated as a normal prompt in CLI 2.187+. The CLI **bundled inside WorkBuddy** (`resources\app.asar.unpacked\cli\bin\`) keeps its credentials tied to the WorkBuddy desktop process and is a partial (lite-WB) build that generally cannot launch on its own when spawned by a third-party host such as Obsidian — always prefer the standalone npm CLI.
 
 ## Installation
+
+> **Do not install this plugin.** The steps below are kept for historical reference only.
 
 1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/ben4202121/buddybridge/releases/latest).
 2. Copy the three files into `.obsidian/plugins/buddybridge/` inside your vault.
@@ -70,6 +92,8 @@ BuddyBridge needs a CodeBuddy CLI that can sign in independently. If the plugin 
 一个把 **CodeBuddy / WorkBuddy 接入 Obsidian 的 AI 聊天插件**：无需离开笔记，Vault 侧边栏内即可多轮问答、实时流式输出，自动显示思考过程与工具调用，并支持当前笔记上下文注入与会话历史恢复。
 
 ## 安装
+
+> **请勿安装本插件。** 以下步骤仅作历史参考保留。
 
 1. 从 [latest release](https://github.com/ben4202121/buddybridge/releases/latest) 下载 `main.js`、`manifest.json`、`styles.css`。
 2. 复制到 Vault 目录下的 `.obsidian/plugins/buddybridge/`。

@@ -5,6 +5,7 @@ import { getErrorMessage, getNumber, getString, isObject } from './types';
 import { AcpSessionManager } from './acp/manager';
 import type { AcpPermissionRequest, AcpPermissionResponder } from './acp/transport';
 import { isAuthFailureMessage, isAuthFailureText } from './chat/auth';
+import { isDiscontinuedTransport, DISCONTINUED_MESSAGE } from './lifecycle';
 import type { ModelInfo } from './models';
 
 const TIMEOUT = 60_000; // 60 秒空闲超时：连续无输出即判卡死（v2.7.1 由固定总超时改为空闲超时）
@@ -772,6 +773,8 @@ export class BuddyBridgeAPI {
      * - force=true（设置页手动刷新）绕过冷却，但仍复用 in-flight。
      */
     async refreshModelCatalog(vaultPath?: string, force = false): Promise<ModelInfo[] | null> {
+        // 2.9.3：终止维护硬断开——不 spawn 目录探测进程
+        if (isDiscontinuedTransport()) return null;
         if (this.catalogRefreshInFlight) return this.catalogRefreshInFlight;
         if (!force && Date.now() - this.catalogRefreshFailedAt < CATALOG_REFRESH_COOLDOWN_MS) {
             return null;
@@ -822,6 +825,8 @@ export class BuddyBridgeAPI {
      * 先用实时目录选一个免费模型；没有免费模型/CLI 不可用 → unknown。
      */
     async probeLogin(vaultPath?: string): Promise<'ok' | 'auth' | 'unknown'> {
+        // 2.9.3：终止维护硬断开——不 spawn 登录探测进程
+        if (isDiscontinuedTransport()) return 'unknown';
         if (this.loginProbeInFlight) return this.loginProbeInFlight;
         const task = this.doProbeLogin(vaultPath).finally(() => {
             this.loginProbeInFlight = null;
@@ -861,6 +866,12 @@ export class BuddyBridgeAPI {
     }
 
     async *sendMessage(sessionId: string, text: string, vaultPath?: string): AsyncGenerator<StreamChunk> {
+        // 2.9.3：终止维护硬断开——任何发送都直接返回错误，绝不 spawn CLI。
+        // 这是“从通道口断开”的兜底：即使 UI 被绕过，也不会产生任何 CodeBuddy 请求。
+        if (isDiscontinuedTransport()) {
+            yield { type: 'error', content: DISCONTINUED_MESSAGE };
+            return;
+        }
         // 自动探测可能因 CLI 后来安装/移动而失效：发送前再解析一次（显式自定义路径不覆盖）。
         if (!this.customPath) {
             try {

@@ -127,6 +127,13 @@ const ZH: Record<string, string> = {
     'error.hintNoOutput': 'CLI 没有返回任何内容。可能是登录已失效、进程被中断或网络问题：先重试一次；若仍无回复，点顶部「打开登录向导」重新登录。',
     'error.hintInit': '还需要配置可用的 CodeBuddy CLI（复制配置提示词到 WorkBuddy 执行，安装并完成登录）。',
 
+    // 2.9.3 终止维护（插件内一次性提示）
+    'deprecation.bannerTitle': 'BuddyBridge 已停止维护',
+    'deprecation.bannerBody': '官方客服确认：通过第三方工具调用 CodeBuddy CLI 属于非官方接入，可能影响账号。本版本已断开传输，不会再启动 CLI 或发起请求。建议关闭并卸载本插件，改用官方客户端。',
+    'deprecation.dismiss': '知道了',
+    'deprecation.blocked': 'BuddyBridge 已停止维护，不会再连接 CodeBuddy / WorkBuddy。请卸载本插件，改用官方客户端。',
+    'deprecation.inputDisabled': '已停止维护，不会连接 CodeBuddy / WorkBuddy；请卸载本插件。',
+
     // 档 1 无感初始化 · 引导条（独立 CLI 主线）
     'init.bannerTitle': 'BuddyBridge 需要先配置可用的 CodeBuddy CLI',
     'init.bannerDesc': '本插件通过官方 CodeBuddy CLI 调用 AI。请完成一次配置（WorkBuddy 会帮你安装并登录），之后即可正常对话。注意：WorkBuddy 安装包内置的 lite CLI 通常无法独立运行/登录，请使用官方独立 CLI。',
@@ -372,6 +379,13 @@ const EN: Record<string, string> = {
     'error.hintEnvPolluted': 'This process inherited WorkBuddy’s config-directory environment variable ({dir}), so the CLI reads the wrong login state — the “not signed in” error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.',
     'error.hintNoOutput': 'The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open the “Login guide” at the top of the chat panel.',
     'error.hintInit': 'BuddyBridge needs a usable CodeBuddy CLI configured (paste the setup prompt into WorkBuddy; it installs and signs in for you).',
+
+    // 2.9.3 end of maintenance (in-plugin one-time notice)
+    'deprecation.bannerTitle': 'BuddyBridge is no longer maintained',
+    'deprecation.bannerBody': 'Official support confirmed that calling the CodeBuddy CLI through third-party tools is unofficial access and may affect your account. This version disconnects the transport and will not start the CLI or send requests. Please disable and uninstall it and use the official clients.',
+    'deprecation.dismiss': 'Got it',
+    'deprecation.blocked': 'BuddyBridge is no longer maintained and will not connect to CodeBuddy / WorkBuddy. Please uninstall this plugin and use the official clients.',
+    'deprecation.inputDisabled': 'Discontinued — will not connect to CodeBuddy / WorkBuddy; please uninstall this plugin.',
 
     // 档 1 无感初始化 · 引导条 (v1 init banner, standalone-CLI primary)
     'init.bannerTitle': 'BuddyBridge needs a usable CodeBuddy CLI configured',

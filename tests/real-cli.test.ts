@@ -4,9 +4,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BuddyBridgeAPI, resolveCodebuddyPath, type StreamChunk } from '../src/api';
+import { setDiscontinuedTransportForTests } from '../src/lifecycle';
 import type { ModelInfo } from '../src/models';
 
 const describeReal = process.env.BB_REAL_CLI === '1' ? describe : describe.skip;
+
+// 2.9.3 生产环境硬断开 CLI；真实冒烟测试临时恢复
+beforeEach(() => setDiscontinuedTransportForTests(false));
 
 jest.setTimeout(180_000);
 

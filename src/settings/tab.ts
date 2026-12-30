@@ -7,6 +7,7 @@ import { t, tF } from '../i18n';
 import { detectInstalledSkills, readOfficialMarketplace, type OfficialPlugin, type InstalledSkill } from '../skills';
 import { getModelCatalog, normalizeModelCatalog, type ModelInfo } from '../models';
 import { readCliSettings, isVaultAuthorized, applyVaultAuth } from '../auth-assist';
+import { isDiscontinuedTransport } from '../lifecycle';
 
 export class BuddyBridgeSettingTab extends PluginSettingTab {
     plugin: BuddyBridgePlugin;
@@ -24,6 +25,28 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
         const plugin = this.plugin;
 
         // ==================== 连接配置 ====================
+        // 2.9.3：终止维护一次性提示（先于所有设置项，确保用户看到）
+        if (!plugin.settings.deprecationNoticeDismissed) {
+            const deprecation = containerEl.createDiv({ cls: 'buddybridge-deprecation-banner' });
+            const head = deprecation.createDiv({ cls: 'buddybridge-deprecation-banner-head' });
+            head.createDiv({ cls: 'buddybridge-deprecation-banner-title', text: t('deprecation.bannerTitle') });
+            const dismiss = head.createEl('button', {
+                cls: 'buddybridge-deprecation-banner-dismiss',
+                text: t('deprecation.dismiss'),
+            });
+            dismiss.onclick = async (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                plugin.settings.deprecationNoticeDismissed = true;
+                await plugin.saveSettings();
+                this.display();
+            };
+            deprecation.createDiv({
+                cls: 'buddybridge-deprecation-banner-body',
+                text: t('deprecation.bannerBody'),
+            });
+        }
+
         new Setting(containerEl).setName(t('tab.heading.connection')).setHeading();
 
         let pathText: TextComponent;
@@ -131,7 +154,13 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
             .addButton((btn) => btn
                 .setButtonText(t('settings.modelRefreshBtn'))
                 .setTooltip(t('settings.modelRefreshTooltip'))
+                .setDisabled(isDiscontinuedTransport())
                 .onClick(async () => {
+                    // 2.9.3：终止维护硬断开——不触发目录探测
+                    if (isDiscontinuedTransport()) {
+                        new Notice(t('deprecation.blocked'));
+                        return;
+                    }
                     btn.setDisabled(true);
                     try {
                         const models = await plugin.refreshModelCatalog(true);
@@ -214,12 +243,15 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
                     await plugin.saveSettings();
                 }));
 
-        new Setting(containerEl)
-            .setName(t('settings.llmWikiAuthName'))
-            .setDesc(t('settings.llmWikiAuthDesc'))
-            .addButton(btn => btn
-                .setButtonText(t('settings.llmWikiAuthBtn'))
-                .onClick(() => void this.authorizeLlmWiki()));
+        // 2.9.3：终止维护后不再写入 ~/.codebuddy/settings.json（隐藏一键授权）
+        if (!isDiscontinuedTransport()) {
+            new Setting(containerEl)
+                .setName(t('settings.llmWikiAuthName'))
+                .setDesc(t('settings.llmWikiAuthDesc'))
+                .addButton(btn => btn
+                    .setButtonText(t('settings.llmWikiAuthBtn'))
+                    .onClick(() => void this.authorizeLlmWiki()));
+        }
 
         // ==================== 外观 ====================
         new Setting(containerEl).setName(t('tab.heading.appearance')).setHeading();
@@ -328,6 +360,11 @@ export class BuddyBridgeSettingTab extends PluginSettingTab {
 
     /** P3 授权：pre-check 是否已授权，未授权则二次确认后写 ~/.codebuddy/settings.json。 */
     private async authorizeLlmWiki(): Promise<void> {
+        // 2.9.3：终止维护后不再改写 CLI 配置
+        if (isDiscontinuedTransport()) {
+            new Notice(t('deprecation.blocked'));
+            return;
+        }
         const vaultPath = (this.app.vault.adapter as { basePath?: string }).basePath;
         if (!vaultPath) return;
         try {

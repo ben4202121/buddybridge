@@ -181,7 +181,7 @@ function isRecord(value) {
 }
 
 // src/types.ts
-var CURRENT_SETTINGS_VERSION = 14;
+var CURRENT_SETTINGS_VERSION = 15;
 var FONT_SIZE_MIN = 12;
 var FONT_SIZE_MAX = 18;
 var CONTEXT_WINDOW_MIN = 1e3;
@@ -204,6 +204,7 @@ var DEFAULT_SETTINGS = {
   llmWikiEnabled: false,
   modelCatalog: [],
   modelCatalogUpdatedAt: 0,
+  deprecationNoticeDismissed: false,
   version: CURRENT_SETTINGS_VERSION
 };
 function isObject(value) {
@@ -246,6 +247,7 @@ function migrateSettings(stored) {
   const llmWikiEnabled = typeof stored.llmWikiEnabled === "boolean" ? stored.llmWikiEnabled : DEFAULT_SETTINGS.llmWikiEnabled;
   const modelCatalog = normalizeModelCatalog(stored.modelCatalog);
   const modelCatalogUpdatedAt = (_b = getNumber(stored, "modelCatalogUpdatedAt")) != null ? _b : 0;
+  const deprecationNoticeDismissed = typeof stored.deprecationNoticeDismissed === "boolean" ? stored.deprecationNoticeDismissed : DEFAULT_SETTINGS.deprecationNoticeDismissed;
   return {
     codebuddyPath: (_c = getString(stored, "codebuddyPath")) != null ? _c : DEFAULT_SETTINGS.codebuddyPath,
     maxConversations: typeof maxConversations === "number" && maxConversations > 0 ? maxConversations : DEFAULT_SETTINGS.maxConversations,
@@ -263,6 +265,7 @@ function migrateSettings(stored) {
     llmWikiEnabled,
     modelCatalog,
     modelCatalogUpdatedAt,
+    deprecationNoticeDismissed,
     version: CURRENT_SETTINGS_VERSION
   };
 }
@@ -1241,6 +1244,16 @@ function isToolCallUpdate(update) {
   return isObject(update) && update.sessionUpdate === "tool_call";
 }
 
+// src/lifecycle.ts
+var discontinuedTransport = true;
+function isDiscontinuedTransport() {
+  return discontinuedTransport;
+}
+var DISCONTINUED_MESSAGE = [
+  "BuddyBridge \u5DF2\u505C\u6B62\u7EF4\u62A4\uFF0C\u4E0D\u518D\u8FDE\u63A5 CodeBuddy / WorkBuddy\u3002\u8BF7\u5173\u95ED\u5E76\u5378\u8F7D\u672C\u63D2\u4EF6\uFF0C\u6539\u7528\u5B98\u65B9\u5BA2\u6237\u7AEF\u3002",
+  "BuddyBridge is no longer maintained and will not connect to CodeBuddy / WorkBuddy. Please disable and uninstall it and use the official clients."
+].join("\n");
+
 // src/api.ts
 var TIMEOUT = 6e4;
 var CATALOG_REFRESH_COOLDOWN_MS = 5 * 60 * 1e3;
@@ -1814,6 +1827,8 @@ var BuddyBridgeAPI = class {
    * - force=true（设置页手动刷新）绕过冷却，但仍复用 in-flight。
    */
   async refreshModelCatalog(vaultPath, force = false) {
+    if (isDiscontinuedTransport())
+      return null;
     if (this.catalogRefreshInFlight)
       return this.catalogRefreshInFlight;
     if (!force && Date.now() - this.catalogRefreshFailedAt < CATALOG_REFRESH_COOLDOWN_MS) {
@@ -1861,6 +1876,8 @@ var BuddyBridgeAPI = class {
    * 先用实时目录选一个免费模型；没有免费模型/CLI 不可用 → unknown。
    */
   async probeLogin(vaultPath) {
+    if (isDiscontinuedTransport())
+      return "unknown";
     if (this.loginProbeInFlight)
       return this.loginProbeInFlight;
     const task = this.doProbeLogin(vaultPath).finally(() => {
@@ -1900,6 +1917,10 @@ var BuddyBridgeAPI = class {
   }
   async *sendMessage(sessionId, text, vaultPath) {
     var _a;
+    if (isDiscontinuedTransport()) {
+      yield { type: "error", content: DISCONTINUED_MESSAGE };
+      return;
+    }
     if (!this.customPath) {
       try {
         if (this.scriptPath === "codebuddy" || !fs.existsSync(this.scriptPath)) {
@@ -2503,6 +2524,12 @@ var ZH = {
   "error.hintEnvPolluted": "\u5F53\u524D\u8FDB\u7A0B\u7EE7\u627F\u4E86 WorkBuddy \u7684\u914D\u7F6E\u76EE\u5F55\u73AF\u5883\u53D8\u91CF\uFF08{dir}\uFF09\uFF0CCLI \u4F1A\u53BB\u9519\u8BEF\u76EE\u5F55\u8BFB\u53D6\u767B\u5F55\u6001\u2014\u2014\u8FD9\u91CC\u62A5\u300C\u672A\u767B\u5F55\u300D\u591A\u534A\u662F\u5047\u8B66\u62A5\u3002\u8BF7\u4ECE\u7CFB\u7EDF\u76F4\u63A5\u542F\u52A8 Obsidian\uFF08\u6216\u79FB\u9664\u8BE5\u73AF\u5883\u53D8\u91CF\uFF09\u540E\u91CD\u8BD5\uFF1B\u82E5\u767B\u5F55\u786E\u5B9E\u8FC7\u671F\uFF0C\u518D\u91CD\u65B0\u767B\u5F55\u3002",
   "error.hintNoOutput": "CLI \u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u5185\u5BB9\u3002\u53EF\u80FD\u662F\u767B\u5F55\u5DF2\u5931\u6548\u3001\u8FDB\u7A0B\u88AB\u4E2D\u65AD\u6216\u7F51\u7EDC\u95EE\u9898\uFF1A\u5148\u91CD\u8BD5\u4E00\u6B21\uFF1B\u82E5\u4ECD\u65E0\u56DE\u590D\uFF0C\u70B9\u9876\u90E8\u300C\u6253\u5F00\u767B\u5F55\u5411\u5BFC\u300D\u91CD\u65B0\u767B\u5F55\u3002",
   "error.hintInit": "\u8FD8\u9700\u8981\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI\uFF08\u590D\u5236\u914D\u7F6E\u63D0\u793A\u8BCD\u5230 WorkBuddy \u6267\u884C\uFF0C\u5B89\u88C5\u5E76\u5B8C\u6210\u767B\u5F55\uFF09\u3002",
+  // 2.9.3 终止维护（插件内一次性提示）
+  "deprecation.bannerTitle": "BuddyBridge \u5DF2\u505C\u6B62\u7EF4\u62A4",
+  "deprecation.bannerBody": "\u5B98\u65B9\u5BA2\u670D\u786E\u8BA4\uFF1A\u901A\u8FC7\u7B2C\u4E09\u65B9\u5DE5\u5177\u8C03\u7528 CodeBuddy CLI \u5C5E\u4E8E\u975E\u5B98\u65B9\u63A5\u5165\uFF0C\u53EF\u80FD\u5F71\u54CD\u8D26\u53F7\u3002\u672C\u7248\u672C\u5DF2\u65AD\u5F00\u4F20\u8F93\uFF0C\u4E0D\u4F1A\u518D\u542F\u52A8 CLI \u6216\u53D1\u8D77\u8BF7\u6C42\u3002\u5EFA\u8BAE\u5173\u95ED\u5E76\u5378\u8F7D\u672C\u63D2\u4EF6\uFF0C\u6539\u7528\u5B98\u65B9\u5BA2\u6237\u7AEF\u3002",
+  "deprecation.dismiss": "\u77E5\u9053\u4E86",
+  "deprecation.blocked": "BuddyBridge \u5DF2\u505C\u6B62\u7EF4\u62A4\uFF0C\u4E0D\u4F1A\u518D\u8FDE\u63A5 CodeBuddy / WorkBuddy\u3002\u8BF7\u5378\u8F7D\u672C\u63D2\u4EF6\uFF0C\u6539\u7528\u5B98\u65B9\u5BA2\u6237\u7AEF\u3002",
+  "deprecation.inputDisabled": "\u5DF2\u505C\u6B62\u7EF4\u62A4\uFF0C\u4E0D\u4F1A\u8FDE\u63A5 CodeBuddy / WorkBuddy\uFF1B\u8BF7\u5378\u8F7D\u672C\u63D2\u4EF6\u3002",
   // 档 1 无感初始化 · 引导条（独立 CLI 主线）
   "init.bannerTitle": "BuddyBridge \u9700\u8981\u5148\u914D\u7F6E\u53EF\u7528\u7684 CodeBuddy CLI",
   "init.bannerDesc": "\u672C\u63D2\u4EF6\u901A\u8FC7\u5B98\u65B9 CodeBuddy CLI \u8C03\u7528 AI\u3002\u8BF7\u5B8C\u6210\u4E00\u6B21\u914D\u7F6E\uFF08WorkBuddy \u4F1A\u5E2E\u4F60\u5B89\u88C5\u5E76\u767B\u5F55\uFF09\uFF0C\u4E4B\u540E\u5373\u53EF\u6B63\u5E38\u5BF9\u8BDD\u3002\u6CE8\u610F\uFF1AWorkBuddy \u5B89\u88C5\u5305\u5185\u7F6E\u7684 lite CLI \u901A\u5E38\u65E0\u6CD5\u72EC\u7ACB\u8FD0\u884C/\u767B\u5F55\uFF0C\u8BF7\u4F7F\u7528\u5B98\u65B9\u72EC\u7ACB CLI\u3002",
@@ -2732,6 +2759,12 @@ var EN = {
   "error.hintEnvPolluted": "This process inherited WorkBuddy\u2019s config-directory environment variable ({dir}), so the CLI reads the wrong login state \u2014 the \u201Cnot signed in\u201D error is probably a false alarm. Start Obsidian directly from the system (or remove that variable) and retry; if the login really expired, sign in again.",
   "error.hintNoOutput": "The CLI returned nothing. The login may have expired, the process may have been interrupted, or the network failed: retry once; if it still returns nothing, open the \u201CLogin guide\u201D at the top of the chat panel.",
   "error.hintInit": "BuddyBridge needs a usable CodeBuddy CLI configured (paste the setup prompt into WorkBuddy; it installs and signs in for you).",
+  // 2.9.3 end of maintenance (in-plugin one-time notice)
+  "deprecation.bannerTitle": "BuddyBridge is no longer maintained",
+  "deprecation.bannerBody": "Official support confirmed that calling the CodeBuddy CLI through third-party tools is unofficial access and may affect your account. This version disconnects the transport and will not start the CLI or send requests. Please disable and uninstall it and use the official clients.",
+  "deprecation.dismiss": "Got it",
+  "deprecation.blocked": "BuddyBridge is no longer maintained and will not connect to CodeBuddy / WorkBuddy. Please uninstall this plugin and use the official clients.",
+  "deprecation.inputDisabled": "Discontinued \u2014 will not connect to CodeBuddy / WorkBuddy; please uninstall this plugin.",
   // 档 1 无感初始化 · 引导条 (v1 init banner, standalone-CLI primary)
   "init.bannerTitle": "BuddyBridge needs a usable CodeBuddy CLI configured",
   "init.bannerDesc": "This plugin uses the official CodeBuddy CLI for AI. Complete one setup (WorkBuddy will install and sign in for you), then you can chat. Note: the lite CLI bundled inside WorkBuddy usually cannot run or sign in on its own \u2014 use the official standalone CLI.",
@@ -3974,7 +4007,7 @@ var ATTACH_MAX_READ_BYTES = 512 * 1024;
 var ATTACH_MAX_FILE_CHARS = 4e3;
 var MAX_CMD_PROMPT_CHARS = 7500;
 var BuddyBridgeChatView = class extends import_obsidian2.ItemView {
-  constructor(leaf, api, loadDataCallback) {
+  constructor(leaf, api, loadDataCallback, dismissDeprecationNotice) {
     super(leaf);
     /** 最近一轮的 token 用量（P2.5 上下文用量显示）；由流式 assistant 信封的 message.usage 实时更新。 */
     this.currentUsage = null;
@@ -4013,6 +4046,7 @@ var BuddyBridgeChatView = class extends import_obsidian2.ItemView {
     this.currentFilePath = null;
     this.api = api;
     this.loadDataCallback = loadDataCallback;
+    this.dismissDeprecationNotice = dismissDeprecationNotice;
     this.manager = new ConversationManager();
     this.markdownComponent = new import_obsidian2.Component();
     this.markdownComponent.load();
@@ -4096,7 +4130,7 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     return this.manager;
   }
   async onOpen() {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     this.api.cancel();
     this.api.onPermissionCancelled = (toolName) => {
       new import_obsidian2.Notice(tF("notice.permissionDenied", { name: toolName }));
@@ -4129,6 +4163,9 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     });
     (0, import_obsidian2.setIcon)(newBtn, "plus");
     newBtn.onclick = () => this.createNewChat();
+    if (!((_c = this.pluginSettings) == null ? void 0 : _c.deprecationNoticeDismissed)) {
+      this.renderDeprecationBanner(container);
+    }
     this.attachBar = container.createDiv({ cls: "buddybridge-attach-bar buddybridge-hidden" });
     this.modelCatalog = null;
     this.modelBar = container.createDiv({
@@ -4253,6 +4290,12 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       cls: "buddybridge-send-btn",
       attr: { "aria-label": t("input.send") }
     });
+    if (isDiscontinuedTransport()) {
+      this.inputEl.disabled = true;
+      this.inputEl.placeholder = t("deprecation.inputDisabled");
+      this.sendBtn.disabled = true;
+      this.sendBtn.setAttr("aria-label", t("deprecation.inputDisabled"));
+    }
     this.sendBtn.onclick = () => {
       var _a2, _b2;
       const activeId = (_b2 = (_a2 = this.manager.getActive()) == null ? void 0 : _a2.id) != null ? _b2 : null;
@@ -4267,8 +4310,8 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
     this.usageLabel = this.usageBar.createEl("span", { cls: "buddybridge-usage-label" });
     this.renderUsageBar();
     try {
-      const plugin = (_d = (_c = this.app.plugins) == null ? void 0 : _c.plugins) == null ? void 0 : _d["buddybridge"];
-      if ((_e = plugin == null ? void 0 : plugin.settings) == null ? void 0 : _e.maxConversations) {
+      const plugin = (_e = (_d = this.app.plugins) == null ? void 0 : _d.plugins) == null ? void 0 : _e["buddybridge"];
+      if ((_f = plugin == null ? void 0 : plugin.settings) == null ? void 0 : _f.maxConversations) {
         this.manager.setMaxConversations(plugin.settings.maxConversations);
       }
     } catch (e) {
@@ -4281,12 +4324,40 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
       console.error("[BB] \u52A0\u8F7D\u5386\u53F2\u5BF9\u8BDD\u5931\u8D25:", e);
     }
     const settings = this.pluginSettings;
-    const catalogAge = Date.now() - ((_f = settings == null ? void 0 : settings.modelCatalogUpdatedAt) != null ? _f : 0);
-    if (((_h = (_g = settings == null ? void 0 : settings.modelCatalog) == null ? void 0 : _g.length) != null ? _h : 0) === 0 || catalogAge > 24 * 60 * 60 * 1e3) {
+    const catalogAge = Date.now() - ((_g = settings == null ? void 0 : settings.modelCatalogUpdatedAt) != null ? _g : 0);
+    if (((_i = (_h = settings == null ? void 0 : settings.modelCatalog) == null ? void 0 : _h.length) != null ? _i : 0) === 0 || catalogAge > 24 * 60 * 60 * 1e3) {
       void this.api.refreshModelCatalog(this.vaultPath).then((models) => {
         if (models && models.length > 0)
           this.updateModelBar();
       }).catch((e) => console.log("[BB] \u5237\u65B0\u6A21\u578B\u76EE\u5F55\u5931\u8D25:", getErrorMessage(e)));
+    }
+  }
+  /** 2.9.3：终止维护横幅（聊天面板顶部，点「知道了」后写入 settings）。 */
+  renderDeprecationBanner(container) {
+    this.deprecationBanner = container.createDiv({ cls: "buddybridge-deprecation-banner" });
+    const head = this.deprecationBanner.createDiv({ cls: "buddybridge-deprecation-banner-head" });
+    head.createDiv({ cls: "buddybridge-deprecation-banner-title", text: t("deprecation.bannerTitle") });
+    const dismiss = head.createEl("button", {
+      cls: "buddybridge-deprecation-banner-dismiss",
+      text: t("deprecation.dismiss")
+    });
+    dismiss.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.dismissDeprecationBanner();
+    };
+    this.deprecationBanner.createDiv({
+      cls: "buddybridge-deprecation-banner-body",
+      text: t("deprecation.bannerBody")
+    });
+  }
+  async dismissDeprecationBanner() {
+    var _a, _b;
+    (_a = this.deprecationBanner) == null ? void 0 : _a.addClass("buddybridge-hidden");
+    try {
+      await ((_b = this.dismissDeprecationNotice) == null ? void 0 : _b.call(this));
+    } catch (e) {
+      console.error("[BB] \u4FDD\u5B58\u5F03\u7528\u63D0\u793A\u72B6\u6001\u5931\u8D25:", e);
     }
   }
   async onClose() {
@@ -4833,6 +4904,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    */
   async openLoginGuide() {
     var _a, _b, _c;
+    if (isDiscontinuedTransport()) {
+      new import_obsidian2.Notice(t("deprecation.blocked"));
+      return;
+    }
     const cli = this.api.getCodebuddyPath();
     if (isBundledCli(cli)) {
       this.showInitBanner();
@@ -5355,6 +5430,10 @@ ${final.slice(final.length - MAX_CMD_PROMPT_CHARS)}`;
    * 会话上限守卫不变 —— 无活动会话且达上限时提示中止，队列原有项不受影响（不丢消息）。
    */
   async sendMessage() {
+    if (isDiscontinuedTransport()) {
+      new import_obsidian2.Notice(t("deprecation.blocked"));
+      return;
+    }
     const text = this.inputEl.value.trim();
     if (!text)
       return;
@@ -5960,6 +6039,26 @@ var BuddyBridgeSettingTab = class extends import_obsidian4.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     const plugin = this.plugin;
+    if (!plugin.settings.deprecationNoticeDismissed) {
+      const deprecation = containerEl.createDiv({ cls: "buddybridge-deprecation-banner" });
+      const head = deprecation.createDiv({ cls: "buddybridge-deprecation-banner-head" });
+      head.createDiv({ cls: "buddybridge-deprecation-banner-title", text: t("deprecation.bannerTitle") });
+      const dismiss = head.createEl("button", {
+        cls: "buddybridge-deprecation-banner-dismiss",
+        text: t("deprecation.dismiss")
+      });
+      dismiss.onclick = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        plugin.settings.deprecationNoticeDismissed = true;
+        await plugin.saveSettings();
+        this.display();
+      };
+      deprecation.createDiv({
+        cls: "buddybridge-deprecation-banner-body",
+        text: t("deprecation.bannerBody")
+      });
+    }
     new import_obsidian4.Setting(containerEl).setName(t("tab.heading.connection")).setHeading();
     let pathText;
     const resolvedPath = plugin.api.getCodebuddyPath();
@@ -6019,7 +6118,11 @@ ${resolvedDesc}`).addText((text) => {
         await plugin.saveSettings();
       });
       void this.renderModelOptions(dd, plugin);
-    }).addButton((btn) => btn.setButtonText(t("settings.modelRefreshBtn")).setTooltip(t("settings.modelRefreshTooltip")).onClick(async () => {
+    }).addButton((btn) => btn.setButtonText(t("settings.modelRefreshBtn")).setTooltip(t("settings.modelRefreshTooltip")).setDisabled(isDiscontinuedTransport()).onClick(async () => {
+      if (isDiscontinuedTransport()) {
+        new import_obsidian4.Notice(t("deprecation.blocked"));
+        return;
+      }
       btn.setDisabled(true);
       try {
         const models = await plugin.refreshModelCatalog(true);
@@ -6060,7 +6163,9 @@ ${resolvedDesc}`).addText((text) => {
       plugin.settings.llmWikiEnabled = value;
       await plugin.saveSettings();
     }));
-    new import_obsidian4.Setting(containerEl).setName(t("settings.llmWikiAuthName")).setDesc(t("settings.llmWikiAuthDesc")).addButton((btn) => btn.setButtonText(t("settings.llmWikiAuthBtn")).onClick(() => void this.authorizeLlmWiki()));
+    if (!isDiscontinuedTransport()) {
+      new import_obsidian4.Setting(containerEl).setName(t("settings.llmWikiAuthName")).setDesc(t("settings.llmWikiAuthDesc")).addButton((btn) => btn.setButtonText(t("settings.llmWikiAuthBtn")).onClick(() => void this.authorizeLlmWiki()));
+    }
     new import_obsidian4.Setting(containerEl).setName(t("tab.heading.appearance")).setHeading();
     new import_obsidian4.Setting(containerEl).setName(t("settings.colorName")).setDesc(t("settings.colorDesc")).addText((text) => {
       text.inputEl.type = "color";
@@ -6118,6 +6223,10 @@ ${resolvedDesc}`).addText((text) => {
   }
   /** P3 授权：pre-check 是否已授权，未授权则二次确认后写 ~/.codebuddy/settings.json。 */
   async authorizeLlmWiki() {
+    if (isDiscontinuedTransport()) {
+      new import_obsidian4.Notice(t("deprecation.blocked"));
+      return;
+    }
     const vaultPath = this.app.vault.adapter.basePath;
     if (!vaultPath)
       return;
@@ -6404,13 +6513,24 @@ var BuddyBridgePlugin = class extends import_obsidian5.Plugin {
       this.api.onModelCatalog = (models) => {
         void this.applyModelCatalog(models);
       };
+      if (!this.settings.deprecationNoticeDismissed) {
+        new import_obsidian5.Notice(`${t("deprecation.bannerTitle")} \u2014 ${t("deprecation.bannerBody")}`, 8e3);
+      }
       this.registerView(
         VIEW_TYPE_CHAT,
         (leaf) => {
-          const view = new BuddyBridgeChatView(leaf, this.api, async () => {
-            const data = normalizePersistedData(await this.loadData());
-            return data.conversations || [];
-          });
+          const view = new BuddyBridgeChatView(
+            leaf,
+            this.api,
+            async () => {
+              const data = normalizePersistedData(await this.loadData());
+              return data.conversations || [];
+            },
+            async () => {
+              this.settings.deprecationNoticeDismissed = true;
+              await this.saveSettings();
+            }
+          );
           this.chatView = view;
           view.getManager().setPersistCallback(async (conversations) => {
             const data = normalizePersistedData(await this.loadData());

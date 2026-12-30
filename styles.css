@@ -1153,6 +1153,40 @@
     line-height: 1.4;
 }
 
+/* 2.9.3：终止维护一次性提示（聊天面板 + 设置页顶部） */
+.buddybridge-deprecation-banner {
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--text-error);
+    border-radius: var(--buddybridge-radius-sm, 6px);
+    background: var(--background-modifier-error);
+    line-height: 1.5;
+}
+
+.buddybridge-deprecation-banner-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.buddybridge-deprecation-banner-title {
+    font-weight: 600;
+    color: var(--text-error);
+}
+
+.buddybridge-deprecation-banner-dismiss {
+    flex: 0 0 auto;
+    font-size: 12px;
+    padding: 2px 8px;
+}
+
+.buddybridge-deprecation-banner-body {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
 .buddybridge-login-guide-status {
     margin-top: 8px;
     color: var(--text-muted);

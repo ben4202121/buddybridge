@@ -15,6 +15,7 @@ import { getModelCatalog, normalizeModelCatalog, modelDisplayName, type ModelInf
 import { SendQueue, type QueueItem } from '../chat/queue';
 import { isGatewayEmptyStream, isTimeoutFailureMessage } from '../chat/failure';
 import { isAuthFailureMessage, isAuthFailureText } from '../chat/auth';
+import { isDiscontinuedTransport } from '../lifecycle';
 import { isSubscriptionFailureMessage, safeSubscriptionUrl } from '../chat/service-errors';
 import { isModelSwitchRecommendedMessage, isThirdPartyModelConfigMessage, isModelBusyMessage } from '../chat/model-errors';
 import { getBuiltinInitPrompt, shouldShowInitBanner } from '../init-prompt';
@@ -76,6 +77,8 @@ export class BuddyBridgeChatView extends ItemView {
     private modelCatalog: ModelInfo[] | null = null;
     /** P2.4 当前会话附加文件 chip 条 */
     private attachBar!: HTMLElement;
+    /** 2.9.3 终止维护：一次性提示（点「知道了」后写入 settings，vault 内不再显示） */
+    private deprecationBanner!: HTMLElement;
     /** 档 1 无感初始化：未就绪引导条（被动触发，见 showInitBanner）。 */
     private initBanner!: HTMLElement;
     /** 引导条模式：setup=未配置（安装/登录引导）；relogin=登录过期（只引导重新登录）。 */
@@ -115,6 +118,8 @@ export class BuddyBridgeChatView extends ItemView {
     private fileIndex: { paths: Map<string, string>; basenames: Map<string, string[]> } | null = null;
     private fileIndexBuiltAt = 0;
     private loadDataCallback: () => Promise<Conversation[]>;
+    /** 2.9.3：由 main.ts 注入的「已知晓弃用提示」回调（设置标记 + saveSettings），避免视图直接改插件内部状态 */
+    private dismissDeprecationNotice?: () => Promise<void>;
     /** 会话内已注入的上下文签名（去重用，内存态；面板重开时重置为重新注入一次） */
     private contextStates = new Map<string, PromptContextState>();
     /**
@@ -192,10 +197,16 @@ export class BuddyBridgeChatView extends ItemView {
         return final;
     }
 
-    constructor(leaf: WorkspaceLeaf, api: BuddyBridgeAPI, loadDataCallback: () => Promise<Conversation[]>) {
+    constructor(
+        leaf: WorkspaceLeaf,
+        api: BuddyBridgeAPI,
+        loadDataCallback: () => Promise<Conversation[]>,
+        dismissDeprecationNotice?: () => Promise<void>,
+    ) {
         super(leaf);
         this.api = api;
         this.loadDataCallback = loadDataCallback;
+        this.dismissDeprecationNotice = dismissDeprecationNotice;
         this.manager = new ConversationManager();
         this.markdownComponent = new Component();
         this.markdownComponent.load();
@@ -251,6 +262,11 @@ export class BuddyBridgeChatView extends ItemView {
         });
         setIcon(newBtn, 'plus');
         newBtn.onclick = () => this.createNewChat();
+
+        // 2.9.3：终止维护一次性提示（已点过「知道了」则不再创建）
+        if (!this.pluginSettings?.deprecationNoticeDismissed) {
+            this.renderDeprecationBanner(container);
+        }
 
         // P2.4 附加文件 chip 条（当前会话；renderAttachBar 按需显示/隐藏）
         this.attachBar = container.createDiv({ cls: 'buddybridge-attach-bar buddybridge-hidden' });
@@ -408,6 +424,13 @@ export class BuddyBridgeChatView extends ItemView {
             cls: 'buddybridge-send-btn',
             attr: { 'aria-label': t('input.send') }
         });
+        // 2.9.3：终止维护硬断开——输入/发送直接禁用，避免用户忽略说明继续连接
+        if (isDiscontinuedTransport()) {
+            this.inputEl.disabled = true;
+            this.inputEl.placeholder = t('deprecation.inputDisabled');
+            this.sendBtn.disabled = true;
+            this.sendBtn.setAttr('aria-label', t('deprecation.inputDisabled'));
+        }
         this.sendBtn.onclick = () => {
             // 当前活动会话正在流式 → 停止该会话的流（队列保留继续）；否则发送
             const activeId = this.manager.getActive()?.id ?? null;
@@ -455,6 +478,35 @@ export class BuddyBridgeChatView extends ItemView {
                     if (models && models.length > 0) this.updateModelBar();
                 })
                 .catch((e) => console.log('[BB] 刷新模型目录失败:', getErrorMessage(e)));
+        }
+    }
+
+    /** 2.9.3：终止维护横幅（聊天面板顶部，点「知道了」后写入 settings）。 */
+    private renderDeprecationBanner(container: HTMLElement): void {
+        this.deprecationBanner = container.createDiv({ cls: 'buddybridge-deprecation-banner' });
+        const head = this.deprecationBanner.createDiv({ cls: 'buddybridge-deprecation-banner-head' });
+        head.createDiv({ cls: 'buddybridge-deprecation-banner-title', text: t('deprecation.bannerTitle') });
+        const dismiss = head.createEl('button', {
+            cls: 'buddybridge-deprecation-banner-dismiss',
+            text: t('deprecation.dismiss'),
+        });
+        dismiss.onclick = (e: MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void this.dismissDeprecationBanner();
+        };
+        this.deprecationBanner.createDiv({
+            cls: 'buddybridge-deprecation-banner-body',
+            text: t('deprecation.bannerBody'),
+        });
+    }
+
+    private async dismissDeprecationBanner(): Promise<void> {
+        this.deprecationBanner?.addClass('buddybridge-hidden');
+        try {
+            await this.dismissDeprecationNotice?.();
+        } catch (e) {
+            console.error('[BB] 保存弃用提示状态失败:', e);
         }
     }
 
@@ -1076,6 +1128,11 @@ export class BuddyBridgeChatView extends ItemView {
      * - 检测成功时销毁旧 ACP 进程（长连接仍持旧凭据）。
      */
     private async openLoginGuide(): Promise<void> {
+        // 2.9.3：终止维护硬断开——不再打开登录终端/运行 CLI
+        if (isDiscontinuedTransport()) {
+            new Notice(t('deprecation.blocked'));
+            return;
+        }
         const cli = this.api.getCodebuddyPath();
         if (isBundledCli(cli)) {
             this.showInitBanner();
@@ -1630,6 +1687,11 @@ export class BuddyBridgeChatView extends ItemView {
      * 会话上限守卫不变 —— 无活动会话且达上限时提示中止，队列原有项不受影响（不丢消息）。
      */
     private async sendMessage() {
+        // 2.9.3：终止维护硬断开——即使输入框/快捷键被绕过，也绝不连接 CLI
+        if (isDiscontinuedTransport()) {
+            new Notice(t('deprecation.blocked'));
+            return;
+        }
         const text = this.inputEl.value.trim();
         if (!text) return;
 

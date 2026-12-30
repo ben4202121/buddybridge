@@ -1,4 +1,5 @@
 import { BuddyBridgeAPI } from '../../src/api';
+import { setDiscontinuedTransportForTests } from '../../src/lifecycle';
 import { createFakeAcp, sessionUpdate } from './fake-server';
 
 // P1 缝合点测试：api.sendMessage 在 transportMode='acp' 时路由到 ACP 管理器，
@@ -27,6 +28,8 @@ function acpServer() {
 }
 
 beforeEach(() => {
+    // 2.9.3 生产环境硬断开 CLI；缝合点测试临时恢复
+    setDiscontinuedTransportForTests(false);
     Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
 });
 afterEach(() => {
